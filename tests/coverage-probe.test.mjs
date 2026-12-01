@@ -8,11 +8,16 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fakeDocker } from './fake-docker.mjs';
 
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '../cli/shipsafe.mjs');
 const HOOKS = JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../hooks/hooks.json'), 'utf8'));
 const FILTERS = HOOKS.hooks.PreToolUse.flatMap((e) => e.hooks.map((h) => h.if));
 const root = mkdtempSync(join(tmpdir(), 'shipsafe-probe-'));
+const fake = fakeDocker(join(root, 'fake-docker'));
+process.env.SHIPSAFE_DOCKER_BIN = fake.bin;
+fake.addImage('probe/leaky:1', { files: { 'app/index.js': 'a()\n', 'app/.env': 'X=1\n', 'srv/.local/notes/creds.txt': 'pw\n' } });
+fake.addImage('probe/clean:1', { files: { 'app/index.js': 'a()\n' } });
 
 function write(dir, files) {
   for (const [path, content] of Object.entries(files)) {
@@ -422,6 +427,11 @@ const rows = [
   [SEEN, 'podman save app:1 | gzip | ssh prod "gunzip | podman load"', shipCfg, /shipsafe check/],
   [MISS, 'docker save -o /tmp/image.tar app:1', shipCfg],
   [MISS, 'docker save app:1 | ssh prod docker load', empty],
+  // 12. image layer scan
+  [SEEN, 'docker push probe/leaky:1', shipCfg, /fails shipsafe's scan of the local image[\s\S]*app\/\.env[\s\S]*\.local\//],
+  [SEEN, 'podman push probe/clean:1', shipCfg, /local image scan passed/],
+  [SEEN, 'docker image push probe/absent:1', shipCfg, /Local image scan skipped: probe\/absent:1 is not a local image/],
+  [MISS, 'docker push probe/leaky:1', empty],
   // must stay silent
   [MISS, 'echo "npm publish"', proj],
   [MISS, 'grep publish README.md', proj],

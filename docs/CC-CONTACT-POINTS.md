@@ -20,7 +20,7 @@ Every place where this plugin depends on Claude Code behaviour. `cc-plugin-compa
 | Marketplace entry `source: "./"`, `category: "security"`, `owner` | .claude-plugin/marketplace.json | | install fails |
 | `node` (18+) on PATH, no plugin `bin/` | hooks/hooks.json, cli/shipsafe.mjs | | the hook errors and Claude Code carries on without it |
 | README install lines (`claude plugin marketplace add`, `claude plugin install`) | README.md | | `plugin validate` advice only, never an exit-code change |
-| `claude plugin validate <path> --strict` as a CI gate, pinned to `@anthropic-ai/claude-code@2.1.283` | .github/workflows/ci.yml | | CI fails on a new strict rule, or the pin drifts from what users run |
+| `claude plugin validate <path> --strict` as a CI gate, pinned to `@anthropic-ai/claude-code@2.1.333` | .github/workflows/ci.yml | | CI fails on a new strict rule, or the pin drifts from what users run |
 | Live hook check `claude -p --plugin-dir . --allowedTools "Bash(npm publish *)"`: depends on one-plugin-per-name loading and on `ask` under `--allowedTools` | .claude/CLAUDE.md | | the check exercises the marketplace-installed copy instead of the working tree, or the ask no longer stops the command |
 | Hook handler `type: "command"` with `command` and `args` keys | hooks/hooks.json | 2.1.139 | the handler type or key names change |
 | Commands typed with the `!` prefix do not fire PreToolUse hooks; the release skill relies on it | skills/release/SKILL.md | | a `!` command starts firing the hook, or stops bypassing it |

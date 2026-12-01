@@ -705,13 +705,22 @@ function openTarball(file) {
     const names = new Set(all.map((e) => e.path));
     const vsix = names.has('extension/package.json') && (names.has('extension.vsixmanifest') || names.has('[Content_Types].xml'));
     const notes = [];
+    const appRoots = [...names].map((n) => /^([^/]+\.app)\/Contents\/Info\.plist$/.exec(n)?.[1]).filter(Boolean);
+    const macapp = !vsix && (appRoots.length > 0 || names.has('Contents/Info.plist'));
+    const appPrefix = (path) => appRoots.find((r) => path === r || path.startsWith(`${r}/`));
     const entries = expandNestedAsar(vsix
       ? all.filter((e) => e.path.startsWith('extension/')).map((e) => ({ ...e, rel: e.path.slice(10) })).filter((e) => e.rel)
-      : all.map((e) => ({ ...e, rel: e.path.replace(/\/$/, '') })), notes);
+      : macapp
+        ? all.filter((e) => !e.path.startsWith('__MACOSX/') && !/^\._/.test(basename(e.path.replace(/\/$/, '')))).map((e) => {
+          const root = appPrefix(e.path);
+          const strip = root && appRoots.length === 1 ? e.path.slice(root.length + 1) : e.path;
+          return { ...e, rel: strip.replace(/\/$/, ''), bundleRoot: root ?? '' };
+        }).filter((e) => e.rel)
+        : all.map((e) => ({ ...e, rel: e.path.replace(/\/$/, '') })), notes);
     const files = entries.filter((e) => e.type === '0').map((e) => ({ path: e.rel, size: e.size, data: e.data }));
     const nupkg = [...names].some((n) => !n.includes('/') && n.endsWith('.nuspec'));
     const wheel = [...names].some((n) => /^[^/]+\.dist-info\/WHEEL$/.test(n));
-    const kind = vsix ? 'vsix' : wheel ? 'wheel' : nupkg ? 'nupkg' : names.has('META-INF/MANIFEST.MF') ? 'jar' : names.has('manifest.json') ? 'webext' : 'generic';
+    const kind = vsix ? 'vsix' : macapp ? 'macapp' : wheel ? 'wheel' : nupkg ? 'nupkg' : names.has('META-INF/MANIFEST.MF') ? 'jar' : names.has('manifest.json') ? 'webext' : 'generic';
     const symbols = !Buffer.isBuffer(file) && /\.(snupkg|symbols\.nupkg)$/i.test(file);
     if (nupkg && !symbols && [...names].some((n) => n.startsWith('src/'))) {
       notes.push('the package carries a src/ directory; that is normal only for a symbols package (.snupkg), check that sources were meant to ship');
@@ -808,6 +817,7 @@ const KIND_RULES = {
   vsix: new Set(Object.keys(RULES).filter((r) => r !== 'lifecycle-script' && r !== 'publish-intent')),
   webext: new Set([...DIR_RULES, 'typescript-source', 'source-dir', 'test-path', 'file-size']),
   asar: new Set([...DIR_RULES, 'typescript-source', 'test-path']),
+  macapp: new Set([...DIR_RULES, 'typescript-source', 'native-debug-info']),
   generic: DIR_RULES,
   nupkg: DIR_RULES,
   jar: DIR_RULES,
@@ -931,6 +941,17 @@ function wheelChecks(files, distInfo, record, warnings) {
   }
 }
 
+function linkStaysInBundle(e) {
+  if (!e.linkname || e.linkname.startsWith('/') || /^[A-Za-z]:/.test(e.linkname) || e.linkname.includes('\\')) return false;
+  const root = e.bundleRoot ? e.bundleRoot.split('/') : [];
+  const resolved = [...e.path.split('/').slice(0, -1)];
+  for (const seg of e.linkname.split('/')) {
+    if (seg === '..') { if (resolved.length <= root.length) return false; resolved.pop(); }
+    else if (seg && seg !== '.') resolved.push(seg);
+  }
+  return resolved.length > root.length && root.every((r, i) => resolved[i] === r);
+}
+
 export function checkTarball(file, label, { asset = false } = {}) {
   const { raw, entries, files, kind, format, notes = [], imageName, expanded } = openTarball(file);
   const sha256 = createHash('sha256').update(raw).digest('hex');
@@ -945,6 +966,7 @@ export function checkTarball(file, label, { asset = false } = {}) {
   const note = (path, detail) => { if (!integrity.has(path)) integrity.set(path, detail); };
   for (const e of entries) {
     const path = e.rel;
+    if (e.type === '2' && e.bundleRoot !== undefined && linkStaysInBundle(e)) continue;
     if (e.type === '1' || e.type === '2') note(path, `${e.type === '2' ? 'symlink' : 'hardlink'} to ${e.linkname}; the gate cannot scan what it points at`);
     else if (e.type === '3' || e.type === '4' || e.type === '6') note(path, 'device or fifo entry');
     else if (!['0', '7', '5'].includes(e.type)) note(path, `unknown tar entry type ${JSON.stringify(e.type)}`);
@@ -999,6 +1021,7 @@ export function checkTarball(file, label, { asset = false } = {}) {
       hits = hits.filter(([rule]) => rule !== 'test-path' || top === 'tests' || top === 'test');
       if (/\.pdb$/i.test(f.path) || f.path.split('/').some((seg) => /\.dSYM$/i.test(seg))) hits.push(['native-debug-info', 'debug symbols map the binary back to source paths and sometimes source']);
     }
+    if (kind === 'macapp' && (/\.pdb$/i.test(f.path) || f.path.split('/').some((seg) => /\.dSYM$/i.test(seg)))) hits.push(['native-debug-info', 'debug symbols map the binary back to source paths and sometimes source']);
     if (kind === 'image') {
       if (IMAGE_VENDOR_PATHS.test(f.inner)) hits = hits.filter(([rule]) => rule !== 'sensitive-file');
       if (f.deletedIn) hits = hits.map(([rule, detail]) => [rule, `${detail ? `${detail}; ` : ''}deleted in ${f.deletedIn} but still readable in ${f.layer}`]);
@@ -1018,7 +1041,7 @@ export function checkTarball(file, label, { asset = false } = {}) {
     version: VERSION,
     file: label ?? resolve(file),
     kind,
-    package: eco ? `${eco.name}@${eco.version} (${kind})` : kind === 'image' ? imageName : kind === 'helm' ? `${chartField(files, 'name')}@${chartField(files, 'version')} (Helm chart)` : kind === 'asar' ? 'Electron asar archive' : kind === 'nupkg' ? 'NuGet package' : kind === 'jar' ? 'Java archive' : kind === 'gem' ? 'Ruby gem' : kind === 'webext' ? `${webext.name}@${webext.version} (browser extension)` : kind === 'generic' ? 'archive without a package manifest' : `${config.name}@${config.version}${kind === 'vsix' ? ' (vsix)' : ''}`,
+    package: eco ? `${eco.name}@${eco.version} (${kind})` : kind === 'image' ? imageName : kind === 'helm' ? `${chartField(files, 'name')}@${chartField(files, 'version')} (Helm chart)` : kind === 'asar' ? 'Electron asar archive' : kind === 'macapp' ? 'macOS app bundle' : kind === 'nupkg' ? 'NuGet package' : kind === 'jar' ? 'Java archive' : kind === 'gem' ? 'Ruby gem' : kind === 'webext' ? `${webext.name}@${webext.version} (browser extension)` : kind === 'generic' ? 'archive without a package manifest' : `${config.name}@${config.version}${kind === 'vsix' ? ' (vsix)' : ''}`,
     manifest: { name: config.name, version: config.version, private: config.private, publishConfig: config.publishConfig },
     sha256,
     files: files.length,
@@ -1611,6 +1634,25 @@ function findReleaseAssets(args, cwd) {
   const pos = deployPositionals(args, GH_VALUE_OPTS);
   if (pos[0] !== 'release' || !['create', 'upload'].includes(pos[1])) return null;
   return expandAssets(pos.slice(3).map((a) => a.replace(/#[^/]*$/, '')), cwd);
+}
+
+const NOTARY_VALUE_OPTS = new Set(['-k', '--key', '-d', '--key-id', '-i', '--issuer', '--apple-id', '--password', '--team-id', '-p', '--keychain-profile', '--keychain', '-f', '--output-format', '--webhook', '--timeout']);
+const XCRUN_VALUE_OPTS = new Set(['-sdk', '--sdk', '-toolchain', '--toolchain']);
+
+function findNotarySubmit(args, cwd) {
+  if (args.includes('--help') || args.includes('-h')) return null;
+  const pos = deployPositionals(args, NOTARY_VALUE_OPTS);
+  if (pos[0] !== 'submit') return null;
+  const manager = 'notarytool submit';
+  const files = pos.slice(1);
+  if (!files.length) return { manager, error: '`notarytool submit` names no file; name the checked .zip (or the .dmg or .pkg) it uploads.' };
+  const found = expandAssets(files, cwd);
+  if (!found || found.error) return { manager, error: found?.error ?? '`notarytool submit` names no file; name the checked .zip (or the .dmg or .pkg) it uploads.' };
+  for (const file of found.assets) {
+    const dir = /\.app\/?$/i.test(file) || (existsSync(file) && statSync(file).isDirectory());
+    if (dir) return { manager, error: `\`notarytool submit ${basename(file)}\` names a directory, and notarytool uploads only a zip, dmg or pkg. Run \`shipsafe check-dir ${basename(file)}\` on the app, zip it (\`ditto -c -k --keepParent ${basename(file)} <name>.zip\`), run \`shipsafe check <name>.zip\`, then submit that zip.` };
+  }
+  return { manager, ...found };
 }
 
 function expandAssets(args, cwd) {
@@ -2532,6 +2574,17 @@ function scanSegment(seg, cwd, ctx) {
   if (['docker', 'podman', 'docker-compose', 'podman-compose'].includes(prog)) {
     const r = findImagePush(prog, t.slice(1));
     if (r) ctx.out.push({ ...r, cwd, dryRun: false, computed: ctx.computed, image: true });
+    return cwd;
+  }
+  if (prog === 'xcrun' || prog === 'notarytool') {
+    let k = 1;
+    if (prog === 'xcrun') {
+      while (k < t.length && t[k].startsWith('-')) k += XCRUN_VALUE_OPTS.has(t[k]) ? 2 : 1;
+      if (basename(t[k] ?? '') !== 'notarytool') return cwd;
+      k++;
+    }
+    const r = findNotarySubmit(t.slice(k), cwd);
+    if (r) ctx.out.push({ ...r, cwd, dryRun: false, computed: ctx.computed, release: true });
     return cwd;
   }
   if (prog === 'gh') {

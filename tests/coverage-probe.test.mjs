@@ -120,6 +120,19 @@ write(proj, {
   '.github/workflows/preview-deploy.yml': 'name: preview-deploy\non: workflow_dispatch\njobs:\n  go:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n',
 });
 
+const notary = write(join(root, 'notary'), {
+  'clean-src/Clean.app/Contents/Info.plist': '<plist/>\n',
+  'clean-src/Clean.app/Contents/MacOS/Clean': 'bin\n',
+  'leaky-src/Leaky.app/Contents/Info.plist': '<plist/>\n',
+  'leaky-src/Leaky.app/Contents/Resources/app/main.js.map': '{"version":3}',
+  'app.dmg': 'dmg\n',
+  'Bare.app/Contents/Info.plist': '<plist/>\n',
+});
+for (const name of ['clean', 'leaky']) {
+  const r = spawnSync('zip', ['-qr', join(notary, `${name}.zip`), name === 'clean' ? 'Clean.app' : 'Leaky.app'], { cwd: join(notary, `${name}-src`) });
+  assert.equal(r.status, 0, r.stderr);
+}
+
 // Real git repositories with a bare remote, for the askOnBranchPush opt-in.
 const git = (cwd, ...args) => {
   const r = spawnSync('git', ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
@@ -352,7 +365,7 @@ const rows = [
   [SEEN, 'sh scripts/cf.sh deploy', proj, /source-map/],
   [MISS, 'bash scripts/cf.sh status', proj],
   [MISS, 'bash scripts/build.sh', proj],
-  [MISS, 'bash scripts/release-mac.sh', proj],
+  [SEEN, 'bash scripts/release-mac.sh', proj, /via scripts\/release-mac\.sh: .*not found: .*app\.zip/s],
   [MISS, 'bash scripts/deploy-frontend.sh', empty],
   // 9. release assets shipsafe cannot open, and workflow dispatches that ship
   [SEEN, 'gh release upload v1 app.dmg', relOpaque, /installer or disk image/],
@@ -369,6 +382,24 @@ const rows = [
   [MISS, 'gh workflow list', proj],
   [MISS, 'gh workflow view release.yml', proj],
   [MISS, 'gh workflow run --help', proj],
+  // 10. notarytool submit
+  [SEEN, 'xcrun notarytool submit leaky.zip --keychain-profile ci --wait', notary, /source-map/],
+  [SEEN, 'xcrun notarytool submit -p ci --wait leaky.zip', notary, /source-map/],
+  [SEEN, 'notarytool submit leaky.zip --apple-id a@example.invalid --team-id T1 --password x', notary, /source-map/],
+  [SEEN, 'xcrun -sdk macosx notarytool submit leaky.zip -p ci', notary, /source-map/],
+  [SEEN, 'xcrun notarytool submit app.dmg -p ci --wait', notary, /installer or disk image/],
+  [SEEN, 'xcrun notarytool submit missing.zip -p ci', notary, /not found/],
+  [SEEN, 'xcrun notarytool submit -p ci', notary, /names no file/],
+  [SEEN, 'xcrun notarytool submit Bare.app -p ci', notary, /ditto -c -k --keepParent/],
+  [MISS, 'xcrun notarytool submit clean.zip -p ci --wait', notary],
+  [MISS, 'xcrun notarytool submit --help', notary],
+  [MISS, 'xcrun notarytool log 1234-abcd -p ci', notary],
+  [MISS, 'xcrun notarytool info 1234-abcd -p ci', notary],
+  [MISS, 'xcrun notarytool history -p ci', notary],
+  [MISS, 'xcrun notarytool wait 1234-abcd -p ci', notary],
+  [MISS, 'xcrun notarytool store-credentials ci --apple-id a@example.invalid', notary],
+  [MISS, 'xcrun stapler staple App.app', notary],
+  [MISS, 'xcrun altool --help', notary],
   // must stay silent
   [MISS, 'echo "npm publish"', proj],
   [MISS, 'grep publish README.md', proj],

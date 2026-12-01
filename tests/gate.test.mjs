@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -734,6 +734,109 @@ test('Electron asar archives are scanned, directly and inside a zip', () => {
   const whole = readFileSync(bad);
   writeFileSync(cut, whole.subarray(0, whole.length - 10));
   assert.equal(check(cut).code, 2);
+});
+
+function appZip(name, tree, { links = {}, app = 'Probe.app', plist = true, zipRoot = app } = {}) {
+  const dir = join(root, `${name}-src`);
+  const base = zipRoot ? join(dir, zipRoot) : dir;
+  const files = { ...(plist ? { 'Contents/Info.plist': '<plist/>\n' } : {}), ...tree };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(base, path)), { recursive: true });
+    writeFileSync(join(base, path), content);
+  }
+  for (const [path, target] of Object.entries(links)) {
+    mkdirSync(dirname(join(base, path)), { recursive: true });
+    symlinkSync(target, join(base, path));
+  }
+  const out = join(root, name);
+  execFileSync('zip', ['-qry', out, '.'], { cwd: dir });
+  return out;
+}
+
+const macTree = {
+  'Contents/MacOS/Probe': 'bin\n',
+  'Contents/Resources/app/main.js': 'a()\n',
+};
+
+test('macOS app zip: detected, root stripped, leak rules apply', () => {
+  const ok = check(appZip('mac-ok.zip', macTree));
+  assert.equal(ok.code, 0, JSON.stringify(ok.report?.findings));
+  assert.equal(ok.report.kind, 'macapp');
+  assert.equal(ok.report.package, 'macOS app bundle');
+  const bare = check(appZip('mac-bare.zip', macTree, { zipRoot: '' }));
+  assert.equal(bare.report.kind, 'macapp');
+  assert.equal(bare.code, 0, JSON.stringify(bare.report?.findings));
+  const leaky = appZip('mac-leaky.zip', {
+    ...macTree,
+    'Contents/Resources/app/main.js.map': JSON.stringify({ version: 3, sources: ['a.ts'], sourcesContent: ['x'], mappings: '' }),
+    'Contents/Resources/app/src/a.ts': 'export const a = 1\n',
+    'Contents/Resources/.env': 'X=1\n',
+    'Contents/MacOS/Probe.dSYM/Contents/Resources/DWARF/Probe': 'dwarf\n',
+  });
+  const r = check(leaky);
+  assert.equal(r.code, 1);
+  assert.deepEqual(rules(r.report), ['native-debug-info', 'sensitive-file', 'source-map', 'sources-content', 'typescript-source']);
+  assert.ok(r.report.findings.some((f) => f.path === 'Contents/Resources/app/main.js.map'));
+  assert.ok(r.report.findings.every((f) => !f.path.startsWith('Probe.app/')));
+});
+
+test('macOS app zip: asar expanded, AppleDouble dropped, size and test paths ignored', () => {
+  const asar = readFileSync(asarPack('mac-inner', { 'package.json': '{"name":"app"}', 'dist/main.js': 'a()\n', 'dist/main.js.map': '{}' }));
+  const withAsar = check(appZip('mac-asar.zip', { ...macTree, 'Contents/Resources/app.asar': asar }));
+  assert.equal(withAsar.code, 1);
+  assert.ok(withAsar.report.findings.some((f) => f.path === 'Contents/Resources/app.asar/dist/main.js.map'));
+  const apple = check(appZip('mac-appledouble.zip', {
+    ...macTree,
+    '__MACOSX/Probe.app/Contents/Resources/._main.js.map': 'appledouble',
+    'Contents/Resources/._main.js': 'appledouble',
+    'Contents/Resources/test/fixture.txt': 'x\n',
+  }, { zipRoot: '' }));
+  assert.equal(apple.report.kind, 'macapp');
+  assert.equal(apple.code, 0, JSON.stringify(apple.report?.findings));
+  const big = check(appZip('mac-big.zip', { ...macTree, 'Contents/Frameworks/Big.dylib': Buffer.alloc(5 * 1024 * 1024 + 1024, 1) }));
+  assert.equal(big.code, 0, JSON.stringify(big.report?.findings));
+});
+
+test('macOS app zip: only links that leave the bundle are findings', () => {
+  const inside = check(appZip('mac-link-in.zip', { ...macTree, 'Contents/Frameworks/X.framework/Versions/A/X': 'bin\n' }, {
+    links: { 'Contents/Frameworks/X.framework/Versions/Current': 'A', 'Contents/Frameworks/X.framework/X': 'Versions/Current/X', 'Contents/Resources/up': '../MacOS/Probe' },
+  }));
+  assert.equal(inside.code, 0, JSON.stringify(inside.report?.findings));
+  for (const [name, target] of [['abs', '/etc/hosts'], ['up', '../../../outside'], ['deep', '../../Probe.app/../../x']]) {
+    const bad = check(appZip(`mac-link-${name}.zip`, macTree, { links: { 'Contents/Resources/link': target } }));
+    assert.equal(bad.code, 1, target);
+    assert.deepEqual(rules(bad.report), ['archive-integrity'], target);
+  }
+});
+
+test('a zip with a .app folder but no Info.plist stays generic', () => {
+  const r = check(appZip('mac-noplist.zip', macTree, { plist: false }));
+  assert.equal(r.report.kind, 'generic');
+  assert.equal(r.code, 0);
+});
+
+test('notarytool submit gates the zip it uploads', () => {
+  const dir = join(root, 'notary-gate');
+  mkdirSync(join(dir, 'App.app/Contents'), { recursive: true });
+  writeFileSync(join(dir, 'App.app/Contents/Info.plist'), '<plist/>\n');
+  writeFileSync(join(dir, 'disk.dmg'), 'dmg\n');
+  const leaky = appZip('notary-leaky.zip', { ...macTree, 'Contents/Resources/app/main.js.map': '{}' });
+  const clean = appZip('notary-clean.zip', macTree);
+  writeFileSync(join(dir, 'leaky.zip'), readFileSync(leaky));
+  writeFileSync(join(dir, 'clean.zip'), readFileSync(clean));
+  assert.match(hook('xcrun notarytool submit leaky.zip --keychain-profile ci --wait', dir).permissionDecisionReason, /source-map/);
+  assert.match(hook('xcrun notarytool submit --keychain-profile ci --wait --timeout 30m leaky.zip', dir).permissionDecisionReason, /source-map/);
+  assert.match(hook('xcrun --sdk macosx notarytool submit leaky.zip -p ci', dir).permissionDecisionReason, /source-map/);
+  assert.match(hook('notarytool submit leaky.zip -p ci', dir).permissionDecisionReason, /shipsafe check failed for upload[\s\S]*source-map/);
+  assert.equal(hook('xcrun notarytool submit clean.zip -p ci --wait', dir), null);
+  assert.equal(hook('xcrun notarytool submit -p ci clean.zip', dir), null);
+  assert.match(hook('xcrun notarytool submit disk.dmg -p ci', dir).permissionDecisionReason, /installer or disk image/);
+  assert.match(hook('xcrun notarytool submit nothere.zip -p ci', dir).permissionDecisionReason, /not found/);
+  assert.match(hook('xcrun notarytool submit -p ci', dir).permissionDecisionReason, /names no file/);
+  assert.match(hook('xcrun notarytool submit App.app -p ci', dir).permissionDecisionReason, /shipsafe check-dir App\.app/);
+  for (const quiet of ['xcrun notarytool log 1234 -p ci', 'xcrun notarytool history -p ci', 'xcrun notarytool info 1234 -p ci', 'xcrun notarytool submit --help', 'xcrun notarytool submit -h']) {
+    assert.equal(hook(quiet, dir), null, quiet);
+  }
 });
 
 test('eas update must publish a checked prebuilt export', () => {

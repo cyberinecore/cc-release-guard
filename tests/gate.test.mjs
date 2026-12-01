@@ -985,6 +985,57 @@ test('docker push asks only when .claude/shipsafe.json opts in', () => {
   assert.match(hook('docker push x', sub).permissionDecisionReason, /not valid JSON/);
 });
 
+test('docker save piped to ssh asks only with askOnDockerPush', () => {
+  const proj = join(root, 'docker-save-proj');
+  mkdirSync(join(proj, '.claude'), { recursive: true });
+  const cmds = ['docker save app:1 | ssh prod docker load', 'docker save app:1 | gzip | ssh prod "gunzip | docker load"', 'podman save app:1 | ssh prod podman load'];
+  for (const c of cmds) assert.equal(hook(c, proj), null, c);
+  writeFileSync(join(proj, '.claude/shipsafe.json'), JSON.stringify({ askOnDockerPush: true }));
+  for (const c of cmds) assert.match(hook(c, proj).permissionDecisionReason, /shipsafe check \/tmp\/image\.tar/, c);
+  assert.equal(hook('docker save -o x.tar app:1', proj), null);
+  assert.equal(hook('docker save app:1 | gzip > x.tgz', proj), null);
+  assert.equal(hook('ssh prod uptime', proj), null);
+});
+
+test('shipSteps asks before listed wrapper commands', () => {
+  const proj = join(root, 'ship-steps');
+  mkdirSync(join(proj, '.claude'), { recursive: true });
+  mkdirSync(join(proj, 'scripts'), { recursive: true });
+  mkdirSync(join(proj, 'sub'), { recursive: true });
+  writeFileSync(join(proj, 'scripts/go.sh'), '#!/bin/sh\necho "$@"\n');
+  writeFileSync(join(proj, 'scripts/go.sh2'), '#!/bin/sh\necho hi\n');
+  assert.equal(hook('./scripts/go.sh', proj), null, 'no config');
+  writeFileSync(join(proj, '.claude/shipsafe.json'), JSON.stringify({ shipSteps: ['scripts/go.sh', 'just ship'] }));
+  const ask = hook('./scripts/go.sh', proj);
+  assert.match(ask.permissionDecisionReason, /is listed in shipSteps in .*shipsafe\.json\. It ships something shipsafe cannot see/);
+  assert.equal(ask.permissionDecisionReason.match(/listed in shipSteps/g).length, 1);
+  assert.match(hook('bash scripts/go.sh', proj).permissionDecisionReason, /listed in shipSteps/);
+  assert.match(hook('just ship --prod', proj).permissionDecisionReason, /listed in shipSteps/);
+  assert.match(hook('FOO=1 env just ship', proj).permissionDecisionReason, /listed in shipSteps/);
+  assert.match(hook('cd sub && ../scripts/go.sh', proj).permissionDecisionReason, /listed in shipSteps/);
+  assert.equal(hook('./scripts/go.sh2', proj), null);
+  assert.equal(hook('just build', proj), null);
+  assert.equal(hook('just', proj), null);
+  writeFileSync(join(proj, 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0', scripts: { go: 'just ship' } }));
+  assert.match(hook('npm run go', proj).permissionDecisionReason, /via npm run go: .*listed in shipSteps/);
+  mkdirSync(join(proj, 'sub/.claude'), { recursive: true });
+  writeFileSync(join(proj, 'sub/.claude/shipsafe.json'), JSON.stringify({ askOnDockerPush: false }));
+  assert.equal(hook('just ship', join(proj, 'sub')), null, 'the nearest file wins and is not merged');
+});
+
+test('shipSteps shape errors ask only beside a checked command; invalid JSON stays silent', () => {
+  const proj = join(root, 'ship-steps-bad');
+  mkdirSync(join(proj, '.claude'), { recursive: true });
+  writeFileSync(join(proj, '.claude/shipsafe.json'), JSON.stringify({ shipSteps: 'just ship' }));
+  assert.equal(hook('just ship', proj), null);
+  assert.match(hook('npm publish --dry-run=false', proj).permissionDecisionReason, /shipSteps in .*must be an array of non-empty strings/);
+  writeFileSync(join(proj, '.claude/shipsafe.json'), JSON.stringify({ shipSteps: ['just ship', ''] }));
+  assert.match(hook('npm publish', proj).permissionDecisionReason, /must be an array of non-empty strings/);
+  writeFileSync(join(proj, '.claude/shipsafe.json'), '{oops');
+  assert.equal(hook('just ship', proj), null);
+  assert.doesNotMatch(hook('npm publish', proj).permissionDecisionReason, /shipSteps/);
+});
+
 test('docker save images: every layer, deleted files, env and history are scanned', (t) => {
   if (spawnSync('docker', ['version'], { encoding: 'utf8' }).status !== 0) { t.skip('docker is not available'); return; }
   if (spawnSync('docker', ['image', 'inspect', 'alpine:3'], { stdio: 'ignore' }).status !== 0 && spawnSync('docker', ['pull', '-q', 'alpine:3'], { stdio: 'ignore' }).status !== 0) { t.skip('alpine:3 is not available'); return; }

@@ -104,6 +104,10 @@ const jsrClean = write(join(root, 'jsr-clean'), {
   'build/out.js.map': '{}',
   'fixtures/app.js.map': '{}',
 });
+const shipCfg = write(join(root, 'ship-cfg'), {
+  '.claude/shipsafe.json': JSON.stringify({ shipSteps: ['bun ctq-release.ts publish', 'scripts/go-ship.sh', 'just ship'], askOnDockerPush: true }),
+  'scripts/go-ship.sh': '#!/bin/sh\necho hi\n',
+});
 const empty = write(join(root, 'empty'), { 'README.md': 'nothing here\n' });
 // Shell scripts: two named for a deploy, one run with a deploy verb, two that must stay silent.
 write(proj, {
@@ -171,6 +175,7 @@ git(noOptIn, 'commit', '-q', '-m', 'env');
 
 const SEEN = 'SEEN';
 const MISS = 'MISS';
+const NOFILTER = 'NOFILTER';
 const rows = [
   // 1. script wrappers
   [SEEN, 'npm run release', proj, /via npm run release/],
@@ -369,6 +374,16 @@ const rows = [
   [MISS, 'gh workflow list', proj],
   [MISS, 'gh workflow view release.yml', proj],
   [MISS, 'gh workflow run --help', proj],
+  // 11. configured ship steps
+  [SEEN, 'bun ctq-release.ts publish', shipCfg, /listed in shipSteps/],
+  [SEEN, 'scripts/go-ship.sh', shipCfg, /listed in shipSteps/],
+  [SEEN, 'bash scripts/go-ship.sh --prod', shipCfg, /listed in shipSteps/],
+  [NOFILTER, 'just ship', shipCfg, /listed in shipSteps/],
+  [MISS, 'just ship', empty],
+  [SEEN, 'docker save app:1 | ssh prod docker load', shipCfg, /docker save -o \/tmp\/image\.tar/],
+  [SEEN, 'podman save app:1 | gzip | ssh prod "gunzip | podman load"', shipCfg, /shipsafe check/],
+  [MISS, 'docker save -o /tmp/image.tar app:1', shipCfg],
+  [MISS, 'docker save app:1 | ssh prod docker load', empty],
   // must stay silent
   [MISS, 'echo "npm publish"', proj],
   [MISS, 'grep publish README.md', proj],
@@ -385,6 +400,10 @@ for (const [expect, command, cwd, reason] of rows) {
     }
     assert.equal(out?.permissionDecision, 'ask', 'the hook stayed silent');
     if (reason) assert.match(out.permissionDecisionReason, reason);
+    if (expect === NOFILTER) {
+      assert.ok(!filterMatches(command), `an if-filter now matches, so flip this row to SEEN: ${command}`);
+      return;
+    }
     assert.ok(filterMatches(command), `no hooks.json if-filter matches: ${command}`);
   });
 }

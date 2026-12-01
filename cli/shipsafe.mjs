@@ -1775,10 +1775,48 @@ function localOptIn(cwd, key) {
   }
 }
 
+function shipStepsConfig(cwd, ctx) {
+  const holder = ctx.shipCfg;
+  const key = resolve(cwd);
+  if (holder.cache.has(key)) return holder.cache.get(key);
+  const opt = localOptIn(cwd, 'shipSteps');
+  let cfg = null;
+  if (!opt.error && opt.value !== undefined) {
+    const list = opt.value;
+    const bad = !Array.isArray(list) || list.some((e) => typeof e !== 'string' || !e.trim());
+    const steps = bad ? [] : list.map((e) => tokenize(e).flat()).filter((e) => e.length);
+    if (bad || steps.length !== list.length) {
+      if (!holder.errors.some((e) => e.source === opt.source)) holder.errors.push({ source: opt.source });
+    } else {
+      cfg = { steps, source: opt.source, root: dirname(dirname(opt.source)) };
+    }
+  }
+  holder.cache.set(key, cfg);
+  return cfg;
+}
+
+function matchShipStep(t, cwd, ctx) {
+  if (!t.length) return null;
+  const cfg = shipStepsConfig(cwd, ctx);
+  if (!cfg) return null;
+  const hit = cfg.steps.findIndex((e) => {
+    const pathLike = e[0].includes('/');
+    const same = pathLike ? resolve(cfg.root, e[0]) === expandPath(t[0], cwd) : basename(t[0]) === e[0];
+    return same && e.length <= t.length && e.slice(1).every((a, i) => t[i + 1] === a);
+  });
+  if (hit === -1) return null;
+  return { manager: 'ship step', shipStep: true, step: cfg.steps[hit].join(' '), command: t.join(' '), source: cfg.source, cwd, dryRun: false, computed: ctx.computed };
+}
+
+function evaluateShipStep(p) {
+  return `\`${p.command}\` is listed in shipSteps in ${p.source}. It ships something shipsafe cannot see from here. Gate what it ships (\`shipsafe check <file>\` or \`shipsafe check-dir <dir>\`), then run it.`;
+}
+
 function evaluateImagePush(p) {
   const opt = localOptIn(p.cwd, 'askOnDockerPush');
   if (opt.error) return opt.error;
   if (!opt.on) return null;
+  if (p.loadOverSsh) return `\`docker save ... | ssh ... docker load\` ships an image to another host that shipsafe has not seen: every layer, deleted files, env and history go with it. First \`docker save -o /tmp/image.tar <image>\`, \`shipsafe check /tmp/image.tar\`, then load the checked file (\`ssh <host> docker load < /tmp/image.tar\`). (askOnDockerPush is on in ${opt.source})`;
   const ref = p.ref && !/[$`]/.test(p.ref) ? p.ref : '<image>';
   const recipe = (r) => `\`docker save -o /tmp/image.tar ${r}\` (add --platform <os/arch> for a multi-platform image), \`shipsafe check /tmp/image.tar\`, then push`;
   const how = p.builds ? `\`${p.manager}\` builds and pushes in one step, so no one checks the image. Build with --load instead, then ${recipe('<image>')} with \`docker push <image>\`.`
@@ -2450,13 +2488,20 @@ function scanSegment(seg, cwd, ctx) {
     if (target && target !== '-' && !/[$`]/.test(target)) return expandPath(target, cwd);
     return cwd;
   }
+  const step = matchShipStep(t, cwd, ctx);
+  if (step) {
+    ctx.out.push(step);
+    return cwd;
+  }
   if (SHELLS.has(prog)) {
     const i = t.findIndex((a, k) => k > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
     if (i !== -1 && t[i + 1] !== undefined) scanCommand(t[i + 1], cwd, { ...ctx, depth: ctx.depth + 1 });
     else {
       let k = 1;
       while (k < t.length && t[k].startsWith('-')) k += t[k] === '-o' || t[k] === '+o' ? 2 : 1;
-      if (t[k] !== undefined) runShellScript(t[k], t.slice(k + 1), cwd, ctx);
+      const wrapped = t[k] !== undefined ? matchShipStep(t.slice(k), cwd, ctx) : null;
+      if (wrapped) ctx.out.push(wrapped);
+      else if (t[k] !== undefined) runShellScript(t[k], t.slice(k + 1), cwd, ctx);
     }
     return cwd;
   }
@@ -2534,6 +2579,10 @@ function scanSegment(seg, cwd, ctx) {
     if (r) ctx.out.push({ ...r, cwd, dryRun: false, computed: ctx.computed, image: true });
     return cwd;
   }
+  if (prog === 'ssh') {
+    if (/(^|\s)(docker|podman)\s+(image\s+)?load(\s|$)/.test(t.slice(1).join(' '))) ctx.out.push({ manager: `${prog} docker load`, cwd, dryRun: false, computed: ctx.computed, image: true, loadOverSsh: true });
+    return cwd;
+  }
   if (prog === 'gh') {
     if (t[1] === 'pr' && t[2] === 'merge' && !t.includes('--help')) {
       ctx.out.push({ manager: 'gh pr merge', prMerge: true, cwd, dryRun: false, computed: ctx.computed, command: t.join(' ') });
@@ -2597,7 +2646,9 @@ function scanCommand(command, cwd, ctx) {
 
 export function findPublishes(command, startCwd) {
   const out = [];
-  scanCommand(command, startCwd, { out, depth: 0, computed: false });
+  const shipCfg = { cache: new Map(), errors: [] };
+  scanCommand(command, startCwd, { out, depth: 0, computed: false, shipCfg });
+  if (out.length) for (const e of shipCfg.errors) out.push({ manager: 'ship step', shipConfigError: e.source, cwd: startCwd, dryRun: false, computed: false });
   return out;
 }
 
@@ -2669,6 +2720,8 @@ function evaluatePublish(p) {
 }
 
 function evaluateOne(p) {
+  if (p.shipConfigError) return `shipSteps in ${p.shipConfigError} must be an array of non-empty strings, so no ship step could be matched. Fix it.`;
+  if (p.shipStep) return evaluateShipStep(p);
   if (p.tagPush) return [evaluateTagPush(p), evaluateBranchPush(p)].filter(Boolean).join('\n') || null;
   if (p.prMerge) return evaluatePrMerge(p);
   if (p.workflowRun) return evaluateWorkflowRun(p);

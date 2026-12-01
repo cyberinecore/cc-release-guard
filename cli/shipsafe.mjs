@@ -693,6 +693,20 @@ function readImage(outer) {
   return { files, notes, name: config.config?.Labels?.['org.opencontainers.image.title'] ?? 'container image' };
 }
 
+function isAppleDouble(e) {
+  if (e.type !== '0' || !basename(e.path).startsWith('._')) return false;
+  const data = e.data;
+  if (data.length < 26 || data.readUInt32BE(0) !== 0x00051607 || data.readUInt32BE(4) !== 0x00020000) return false;
+  const end = 26 + 12 * data.readUInt16BE(24);
+  if (end === 26 || end > data.length) return false;
+  for (let i = 26; i < end; i += 12) {
+    const offset = data.readUInt32BE(i + 4);
+    const size = data.readUInt32BE(i + 8);
+    if (data.readUInt32BE(i) === 1 || (size && (offset < end || offset + size > data.length))) return false;
+  }
+  return !scanContent(data).length;
+}
+
 function openTarball(file) {
   const raw = Buffer.isBuffer(file) ? file : readFileSync(file);
   if (isAsar(raw)) {
@@ -706,22 +720,39 @@ function openTarball(file) {
     const names = new Set(all.map((e) => e.path));
     const vsix = names.has('extension/package.json') && (names.has('extension.vsixmanifest') || names.has('[Content_Types].xml'));
     const notes = [];
-    const appRoots = [...names].map((n) => /^([^/]+\.app)\/Contents\/Info\.plist$/.exec(n)?.[1]).filter(Boolean);
-    const macapp = !vsix && (appRoots.length > 0 || names.has('Contents/Info.plist'));
-    const appPrefix = (path) => appRoots.find((r) => path === r || path.startsWith(`${r}/`));
-    const entries = expandNestedAsar(vsix
-      ? all.filter((e) => e.path.startsWith('extension/')).map((e) => ({ ...e, rel: e.path.slice(10) })).filter((e) => e.rel)
-      : macapp
-        ? all.filter((e) => !e.path.startsWith('__MACOSX/') && !/^\._/.test(basename(e.path.replace(/\/$/, '')))).map((e) => {
-          const root = appPrefix(e.path);
-          const strip = root && appRoots.length === 1 ? e.path.slice(root.length + 1) : e.path;
-          return { ...e, rel: strip.replace(/\/$/, ''), bundleRoot: root ?? '' };
-        }).filter((e) => e.rel)
+    const appEntries = all.map((e) => ({ ...e, path: e.path.split('/').filter((part) => part && part !== '.').join('/') }));
+    const plists = appEntries.filter((e) => e.type === '0').map((e) => e.path);
+    const bareApp = plists.some((path) => /^Contents\/Info\.plist$/i.test(path));
+    const appRoots = new Set(plists.filter((path) => !path.startsWith('__MACOSX/')).map((path) => /^((?:[^/]+\/)*[^/]+\.app)\/Contents\/Info\.plist$/i.exec(path)?.[1]).filter(Boolean));
+    const macapp = bareApp || appRoots.size > 0;
+    const appPrefix = (path) => {
+      let root;
+      for (let end = path.length; end > 0; end = path.lastIndexOf('/', end - 1)) {
+        const prefix = path.slice(0, end);
+        if (appRoots.has(prefix)) root = prefix;
+      }
+      return root;
+    };
+    const roots = macapp ? [...appRoots].filter((root) => appPrefix(root) === root) : [];
+    let stripRoot = !bareApp && roots.length === 1 ? roots[0] : undefined;
+    if (stripRoot) {
+      const prefix = `${stripRoot}/`;
+      const paths = new Set(appEntries.map((e) => e.path));
+      if (appEntries.some((e) => e.path.startsWith(prefix) && paths.has(e.path.slice(prefix.length)))) stripRoot = undefined;
+    }
+    const entries = expandNestedAsar(macapp
+      ? appEntries.filter((e) => !isAppleDouble(e) && !(e.type === '5' && e.path === stripRoot)).map((e) => ({
+        ...e,
+        rel: stripRoot && e.path.startsWith(`${stripRoot}/`) ? e.path.slice(stripRoot.length + 1) : e.path,
+        bundleRoot: appPrefix(e.path) ?? (bareApp ? '' : undefined),
+      }))
+      : vsix
+        ? all.filter((e) => e.path.startsWith('extension/')).map((e) => ({ ...e, rel: e.path.slice(10) })).filter((e) => e.rel)
         : all.map((e) => ({ ...e, rel: e.path.replace(/\/$/, '') })), notes);
     const files = entries.filter((e) => e.type === '0').map((e) => ({ path: e.rel, size: e.size, data: e.data }));
     const nupkg = [...names].some((n) => !n.includes('/') && n.endsWith('.nuspec'));
     const wheel = [...names].some((n) => /^[^/]+\.dist-info\/WHEEL$/.test(n));
-    const kind = vsix ? 'vsix' : macapp ? 'macapp' : wheel ? 'wheel' : nupkg ? 'nupkg' : names.has('META-INF/MANIFEST.MF') ? 'jar' : names.has('manifest.json') ? 'webext' : 'generic';
+    const kind = macapp ? 'macapp' : vsix ? 'vsix' : wheel ? 'wheel' : nupkg ? 'nupkg' : names.has('META-INF/MANIFEST.MF') ? 'jar' : names.has('manifest.json') ? 'webext' : 'generic';
     const symbols = !Buffer.isBuffer(file) && /\.(snupkg|symbols\.nupkg)$/i.test(file);
     if (nupkg && !symbols && [...names].some((n) => n.startsWith('src/'))) {
       notes.push('the package carries a src/ directory; that is normal only for a symbols package (.snupkg), check that sources were meant to ship');
@@ -942,15 +973,36 @@ function wheelChecks(files, distInfo, record, warnings) {
   }
 }
 
-function linkStaysInBundle(e) {
-  if (!e.linkname || e.linkname.startsWith('/') || /^[A-Za-z]:/.test(e.linkname) || e.linkname.includes('\\')) return false;
-  const root = e.bundleRoot ? e.bundleRoot.split('/') : [];
-  const resolved = [...e.path.split('/').slice(0, -1)];
-  for (const seg of e.linkname.split('/')) {
-    if (seg === '..') { if (resolved.length <= root.length) return false; resolved.pop(); }
-    else if (seg && seg !== '.') resolved.push(seg);
+const applePathKey = (path) => path.normalize('NFC').toLowerCase();
+const MAC_DEBUG_PATH = /\.pdb$|\.dsym(?:\/|$)/i;
+
+function linkStaysInBundle(e, links) {
+  if (e.path === e.bundleRoot || links.get(applePathKey(e.path)) === null) return false;
+  const resolved = e.bundleRoot ? e.bundleRoot.split('/') : [];
+  const depth = resolved.length;
+  const pending = [];
+  const pushTarget = (target) => {
+    if (!target || target.length > 4096 || /^(?:\/|[A-Za-z]:)|[\\\0]/.test(target)) return false;
+    pending.push(...target.split('/').reverse());
+    return true;
+  };
+  if (!pushTarget(e.linkname)) return false;
+  pending.push(...e.path.split('/').slice(depth, -1).reverse());
+  let followed = 0;
+  while (pending.length) {
+    const seg = pending.pop();
+    if (seg === '..') {
+      if (resolved.length <= depth) return false;
+      resolved.pop();
+    } else if (seg && seg !== '.') {
+      resolved.push(seg);
+      const target = links.get(applePathKey(resolved.join('/')));
+      if (target === undefined) continue;
+      if (++followed > 40 || !pushTarget(target)) return false;
+      resolved.pop();
+    }
   }
-  return resolved.length > root.length && root.every((r, i) => resolved[i] === r);
+  return true;
 }
 
 export function checkTarball(file, label, { asset = false } = {}) {
@@ -965,9 +1017,17 @@ export function checkTarball(file, label, { asset = false } = {}) {
   const warnings = [...config.warnings, ...extWarnings, ...notes, ...(eco?.notes ?? [])];
   const integrity = new Map();
   const note = (path, detail) => { if (!integrity.has(path)) integrity.set(path, detail); };
+  const bundleLinks = new Map();
+  if (kind === 'macapp') {
+    for (const e of entries) {
+      if (e.type !== '2' || e.bundleRoot === undefined) continue;
+      const key = applePathKey(e.path);
+      bundleLinks.set(key, bundleLinks.has(key) ? null : e.linkname);
+    }
+  }
   for (const e of entries) {
     const path = e.rel;
-    if (e.type === '2' && e.bundleRoot !== undefined && linkStaysInBundle(e)) continue;
+    if (e.type === '2' && e.bundleRoot !== undefined && linkStaysInBundle(e, bundleLinks)) continue;
     if (e.type === '1' || e.type === '2') note(path, `${e.type === '2' ? 'symlink' : 'hardlink'} to ${e.linkname}; the gate cannot scan what it points at`);
     else if (e.type === '3' || e.type === '4' || e.type === '6') note(path, 'device or fifo entry');
     else if (!['0', '7', '5'].includes(e.type)) note(path, `unknown tar entry type ${JSON.stringify(e.type)}`);
@@ -987,6 +1047,13 @@ export function checkTarball(file, label, { asset = false } = {}) {
     }
   };
   for (const [path, detail] of integrity) record(path, [['archive-integrity', detail]]);
+  if (kind === 'macapp') {
+    for (const e of entries) {
+      if (e.type !== '2' || e.bundleRoot === undefined) continue;
+      record(e.rel, scanPath(e.rel));
+      if (MAC_DEBUG_PATH.test(e.rel)) record(e.rel, [['native-debug-info', 'debug symbols map the binary back to source paths and sometimes source']]);
+    }
+  }
   for (const name of INSTALL_SCRIPTS) {
     if (typeof config.scripts[name] === 'string') record(`package.json#${name}`, [['lifecycle-script', config.scripts[name].slice(0, 120)]]);
   }
@@ -1023,12 +1090,13 @@ export function checkTarball(file, label, { asset = false } = {}) {
       hits = hits.filter(([rule]) => rule !== 'test-path' || top === 'tests' || top === 'test');
       if (/\.pdb$/i.test(f.path) || f.path.split('/').some((seg) => /\.dSYM$/i.test(seg))) hits.push(['native-debug-info', 'debug symbols map the binary back to source paths and sometimes source']);
     }
-    if (kind === 'macapp' && (/\.pdb$/i.test(f.path) || f.path.split('/').some((seg) => /\.dSYM$/i.test(seg)))) hits.push(['native-debug-info', 'debug symbols map the binary back to source paths and sometimes source']);
+    if (kind === 'macapp' && MAC_DEBUG_PATH.test(f.path)) hits.push(['native-debug-info', 'debug symbols map the binary back to source paths and sometimes source']);
     if (kind === 'image') {
       if (IMAGE_VENDOR_PATHS.test(f.inner)) hits = hits.filter(([rule]) => rule !== 'sensitive-file');
       const segs = f.inner.split('/');
       const localAt = segs.slice(0, -1).indexOf('.local');
-      const localDir = localAt === -1 || IMAGE_VENDOR_PATHS.test(f.inner) || IMAGE_XDG_DIRS.has(segs[localAt + 1]) ? null : `${f.layer}/${segs.slice(0, localAt + 1).join('/')}`;
+      const xdgDir = localAt !== -1 && localAt + 2 < segs.length && IMAGE_XDG_DIRS.has(segs[localAt + 1]);
+      const localDir = localAt === -1 || IMAGE_VENDOR_PATHS.test(f.inner) || xdgDir ? null : `${f.layer}/${segs.slice(0, localAt + 1).join('/')}`;
       if (localDir && !localDirs.has(localDir)) {
         localDirs.add(localDir);
         const count = files.filter((x) => x.layer === f.layer && x.inner.startsWith(`${segs.slice(0, localAt + 1).join('/')}/`)).length;
@@ -1391,7 +1459,7 @@ function formatReport(r) {
   return lines.join('\n');
 }
 
-function tokenize(command) {
+function tokenize(command, shellComments = false) {
   const segments = [[]];
   let cur = null;
   const push = () => { if (cur !== null) { segments[segments.length - 1].push(cur); cur = null; } };
@@ -1413,6 +1481,8 @@ function tokenize(command) {
     } else if (c === '\\' && i + 1 < command.length) {
       if (command[i + 1] !== '\n') cur = (cur ?? '') + command[i + 1];
       i++;
+    } else if (shellComments && c === '#' && cur === null) {
+      while (i + 1 < command.length && command[i + 1] !== '\n') i++;
     } else if (c === '$' && command[i + 1] === '(') {
       split();
       i++;
@@ -1428,7 +1498,7 @@ function tokenize(command) {
   return segments.filter((s) => s.length);
 }
 
-function unwrap(tokens) {
+function unwrap(tokens, chdir) {
   let t = tokens;
   for (;;) {
     while (t.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(t[0])) t = t.slice(1);
@@ -1436,13 +1506,27 @@ function unwrap(tokens) {
     const head = basename(t[0]);
     if (head === 'env') {
       t = t.slice(1);
-      while (t.length && (t[0].startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(t[0]))) t = t.slice(['-u', '--unset', '-C', '--chdir', '-P'].includes(t[0]) ? 2 : 1);
+      while (t.length && (t[0].startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(t[0]))) {
+        if (t[0] === '--') { t = t.slice(1); break; }
+        if (t[0] === '-C' || t[0] === '--chdir') chdir?.(t[1]);
+        else if (t[0].startsWith('--chdir=')) chdir?.(t[0].slice(8));
+        else if (t[0].startsWith('-C')) chdir?.(t[0].slice(2));
+        t = t.slice(['-u', '--unset', '-C', '--chdir', '-P'].includes(t[0]) ? 2 : 1);
+      }
     } else if (head === 'timeout') {
       t = t.slice(1);
       while (t.length && t[0].startsWith('-')) t = t.slice(1);
       t = t.slice(1);
     } else if (WRAPPERS.has(head)) {
       t = t.slice(1);
+      if (head === 'sudo') {
+        while (t[0]?.startsWith('-')) {
+          const flag = t[0];
+          if (flag === '--') { t = t.slice(1); break; }
+          if (/^-[AbEHKknNPS]*[lVv]/.test(flag) || /^--(?:list|validate|version|help)$/.test(flag)) return [];
+          t = t.slice(/^(?:-[AbEHKknNPS]*[CDghpRrTtUu]|--(?:chdir|close-from|group|host|prompt|role|type|user|other-user|chroot|command-timeout))$/.test(flag) ? 2 : 1);
+        }
+      }
     } else {
       return t;
     }
@@ -1636,33 +1720,94 @@ function findDeploy(prog, args, cwd) {
 }
 const GH_VALUE_OPTS = new Set(['-t', '--title', '-n', '--notes', '-F', '--notes-file', '--target', '--discussion-category', '-R', '--repo', '--notes-start-tag', '--notes-from-tag']);
 const SCANNABLE_ASSET = /\.(tgz|tar\.gz|zip|vsix|asar|nupkg|snupkg|jar|gem|whl|crate)$/i;
-const OPAQUE_PACKAGE = /\.(dmg|pkg|mpkg|exe|msi|msix|appx|appimage|deb|rpm|apk|aab|ipa|snap|flatpak|iso)$/i;
-const GH_RUN_VALUE_OPTS = new Set(['-r', '--ref', '-f', '--raw-field', '-F', '--field', '-R', '--repo', '--json']);
-const WORKFLOW_SHIP_STEP = /\b(npm|pnpm|yarn|bun)\s+(npm\s+)?publish\b|\btwine\s+upload\b|\buv\s+publish\b|\bpoetry\s+publish\b|\bcargo\s+publish\b|\b(docker|podman)\s+(buildx\s+)?push\b|docker\/build-push-action|\bgh\s+release\s+(create|upload)\b|softprops\/action-gh-release|pypa\/gh-action-pypi-publish|goreleaser|\bwrangler\b[^\n]*\bdeploy\b|\bs3\s+sync\b|\b(vsce|ovsx)\s+publish\b|\bgem\s+push\b|\bnuget\s+push\b/i;
+const OPAQUE_PACKAGE = /\.(dmg|pkg|mpkg|exe|msi|(?:msix|appx)(?:bundle|upload)?|appinstaller|appimage|deb|rpm|apk|aab|ipa|snap|flatpak|iso|img|vhdx?|vmdk|qcow2?)$/i;
+const GH_RUN_VALUE_OPTS = new Set(['-r', '--ref', '-f', '--raw-field', '-F', '--field', '-R', '--repo']);
+const WORKFLOW_SHIP_STEP = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:npm\s+)?publish|twine\s+upload|(?:uv|poetry|cargo|vsce|ovsx)\s+publish|gh\s+release\s+(?:create|upload)|wrangler\s+(?:pages\s+)?deploy|(?:gem|nuget)\s+push|goreleaser\s+release)(?=\s|$)/i;
 
 function findReleaseAssets(args, cwd) {
   const pos = deployPositionals(args, GH_VALUE_OPTS);
   if (pos[0] !== 'release' || !['create', 'upload'].includes(pos[1])) return null;
-  return expandAssets(pos.slice(3).map((a) => a.replace(/#[^/]*$/, '')), cwd);
+  const files = pos.slice(3).map((a) => a.replace(/^([^#]+)#.*$/s, '$1'));
+  if (files.some((a) => /\[[^\]]+\]|\{[^{}]*,[^{}]*\}/.test(a) && !existsSync(expandPath(a, cwd)))) {
+    return { error: 'shipsafe cannot resolve the release asset glob; name each upload file literally.' };
+  }
+  try {
+    return expandAssets(files, cwd);
+  } catch {
+    return { error: 'shipsafe could not read the release asset directory; check the upload files before continuing.' };
+  }
+}
+
+function findWorkflowRun(args) {
+  let group = false;
+  let run = false;
+  let workflow;
+  let remote = false;
+  let ref;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') {
+      if (run) workflow ??= args[i + 1];
+      break;
+    }
+    if (arg === '--help' || arg === '-h') return null;
+    if (/^\d*<{1,3}-?$/.test(arg)) { i++; continue; }
+    if (/^\d*</.test(arg)) continue;
+    if (arg.startsWith('-')) {
+      const flag = arg.startsWith('--') ? arg.split('=', 1)[0] : arg.slice(0, 2);
+      if (!GH_RUN_VALUE_OPTS.has(flag)) continue;
+      const value = arg.length === flag.length ? args[++i] : arg.slice(flag.length).replace(/^=/, '');
+      if (flag === '-R' || flag === '--repo') remote = true;
+      if (flag === '-r' || flag === '--ref') ref = value;
+    } else if (!group) {
+      if (arg !== 'workflow') return null;
+      group = true;
+    } else if (!run) {
+      if (arg !== 'run') return null;
+      run = true;
+    } else {
+      workflow ??= arg;
+    }
+  }
+  return run ? { workflow, remote, ref } : null;
 }
 
 const NOTARY_VALUE_OPTS = new Set(['-k', '--key', '-d', '--key-id', '-i', '--issuer', '--apple-id', '--password', '--team-id', '-p', '--keychain-profile', '--keychain', '-f', '--output-format', '--webhook', '--timeout']);
 const XCRUN_VALUE_OPTS = new Set(['-sdk', '--sdk', '-toolchain', '--toolchain']);
+const XCRUN_EXIT_OPTS = new Set(['-h', '--help', '--version', '--show-sdk-path', '--show-sdk-version', '--show-sdk-build-version', '--show-sdk-platform-path', '--show-sdk-platform-version', '--show-toolchain-path']);
 
 function findNotarySubmit(args, cwd) {
-  if (args.includes('--help') || args.includes('-h')) return null;
-  const pos = deployPositionals(args, NOTARY_VALUE_OPTS);
-  if (pos[0] !== 'submit') return null;
-  const manager = 'notarytool submit';
-  const files = pos.slice(1);
-  if (!files.length) return { manager, error: '`notarytool submit` names no file; name the checked .zip (or the .dmg or .pkg) it uploads.' };
-  const found = expandAssets(files, cwd);
-  if (!found || found.error) return { manager, error: found?.error ?? '`notarytool submit` names no file; name the checked .zip (or the .dmg or .pkg) it uploads.' };
-  for (const file of found.assets) {
-    const dir = /\.app\/?$/i.test(file) || (existsSync(file) && statSync(file).isDirectory());
-    if (dir) return { manager, error: `\`notarytool submit ${basename(file)}\` names a directory, and notarytool uploads only a zip, dmg or pkg. Run \`shipsafe check-dir ${basename(file)}\` on the app, zip it (\`ditto -c -k --keepParent ${basename(file)} <name>.zip\`), run \`shipsafe check <name>.zip\`, then submit that zip.` };
+  const pos = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') { pos.push(...args.slice(i + 1)); break; }
+    if (!arg.startsWith('-') || arg === '-') { pos.push(arg); continue; }
+    const options = /^-[vkdipfh]{2,}$/.test(arg) ? [...arg.slice(1)].map((c) => `-${c}`) : [arg];
+    for (const option of options) {
+      if (['--help', '-h', '--version'].includes(option)) return null;
+      if (NOTARY_VALUE_OPTS.has(option) && args[i + 1] !== '--') i++;
+    }
   }
-  return { manager, ...found };
+  const [command, fileArg] = pos;
+  if (command !== 'submit') return null;
+  const manager = 'notarytool submit';
+  if (!fileArg) return { manager, error: '`notarytool submit` names no file; name the checked .zip (or the .dmg or .pkg) it uploads.' };
+  try {
+    const found = expandAssets([fileArg], cwd);
+    if (found.error) return { manager, error: found.error };
+    for (const file of found.assets) {
+      const info = statSync(file, { throwIfNoEntry: false });
+      if (info?.isDirectory()) {
+        const path = relative(cwd, file) || '.';
+        const arg = /^[\w./][\w./-]*$/.test(path) ? path : `'${(path.startsWith('-') ? `./${path}` : path).replace(/'/g, "'\\''")}'`;
+        return { manager, error: `\`notarytool submit ${arg}\` names a directory, and notarytool uploads only a zip, dmg or pkg. Run \`shipsafe check-dir ${arg}\` on the app, zip it (\`ditto -c -k --keepParent ${arg} <name>.zip\`), run \`shipsafe check <name>.zip\`, then submit that zip.` };
+      }
+      if (!info?.isFile()) return { manager, error: `\`notarytool submit\` upload not found: ${file}` };
+    }
+    return { manager, ...found };
+  } catch (e) {
+    return { manager, error: `shipsafe could not resolve the \`notarytool submit\` upload: ${e.message}` };
+  }
 }
 
 function expandAssets(args, cwd) {
@@ -1792,6 +1937,7 @@ const CONTAINER_GLOBAL_OPTS = new Set(['-H', '--host', '-c', '--context', '--con
   '--connection', '--url', '--identity', '--root', '--runroot', '--storage-driver', '--storage-opt', '--cgroup-manager', '--events-backend', '--module']);
 const IMAGE_PUSH_VALUE_OPTS = new Set(['--builder', '-t', '--tag', '--platform', '-f', '--file', '-p', '--project-name', '--project-directory', '--profile', '--env-file', '--creds', '--authfile',
   '--cert-dir', '--digestfile', '--format', '--compression-format', '--compression-level', '--sign-by', '--sign-by-sigstore', '--sign-passphrase-file', '--encryption-key', '--retry', '--retry-delay']);
+const IMAGE_STORE_OPT = /^(?:-[Hcr]|--(?:host|context|config|connection|url|identity|root|runroot|storage-driver|storage-opt|module|remote|tls|tlsverify|tlscacert|tlscert|tlskey)(?:=|$))/;
 
 function registryOutput(args) {
   return args.some((a, i) => a === '--push' || a === '--push=true'
@@ -1803,11 +1949,34 @@ function findImagePush(prog, args) {
   const compose = prog === 'docker-compose' || prog === 'podman-compose';
   const pos = deployPositionals(args, new Set([...CONTAINER_GLOBAL_OPTS, ...IMAGE_PUSH_VALUE_OPTS]));
   const [sub, next] = compose ? ['compose', pos[0]] : pos;
-  if (sub === 'push' || (sub === 'image' && next === 'push')) return { manager: `${prog} push`, prog, ref: pos[sub === 'push' ? 1 : 2] ?? null };
+  if (sub === 'push' || (sub === 'image' && next === 'push')) {
+    const end = args.indexOf('--');
+    const options = end === -1 ? args : args.slice(0, end);
+    if (options.includes('--help') || options.includes('-h')) return null;
+    const skipScan = options.some((a) => IMAGE_STORE_OPT.test(a)) ? 'the push specifies an image store. Save from that same store'
+      : options.some((a) => a === '-a' || a === '--all-tags' || a === '--all-tags=true') ? 'the push can upload more than one tag. Save and check each tag' : null;
+    return { manager: `${prog} push`, prog, ref: pos[sub === 'push' ? 1 : 2] ?? null, skipScan };
+  }
   if (sub === 'compose' && pos.includes('push')) return { manager: compose ? `${prog} push` : `${prog} compose push`, compose: true };
   if (sub === 'build' && registryOutput(args)) return { manager: `${prog} build --push`, builds: true };
   if (sub === 'buildx' && ['build', 'b', 'bake'].includes(next) && registryOutput(args)) return { manager: `${prog} buildx ${next} --push`, builds: true };
   return null;
+}
+
+function sshLoadsImage(args) {
+  let i = 0;
+  for (; i < args.length && args[i].startsWith('-'); i++) {
+    if (args[i] === '--') { i++; break; }
+    const [, switches, valueOpt, attached] = /^-([46AaCfGgKkMNnqsTtVvXxYy]*)([BbcDEeFIiJLlmOoPpQRSWw]?)(.*)$/s.exec(args[i]);
+    if (/[GNsV]/.test(switches) || /[OQW]/.test(valueOpt)) return false;
+    if (valueOpt && !attached) i++;
+  }
+  return tokenize(args.slice(i + 1).join(' ')).some((seg) => {
+    const [head, ...rest] = unwrap(seg);
+    if (!head || !['docker', 'podman'].includes(basename(head)) || rest.includes('--help') || rest.includes('-h')) return false;
+    const [sub, next] = deployPositionals(rest, CONTAINER_GLOBAL_OPTS);
+    return sub === 'load' || (sub === 'image' && next === 'load');
+  });
 }
 
 // DECISION: the docker push opt-in is .claude/shipsafe.json at or above the cwd, not a package.json key, because image repos are often not JS and packed config must describe only the artifact.
@@ -1836,7 +2005,7 @@ function shipStepsConfig(cwd, ctx) {
   if (!opt.error && opt.value !== undefined) {
     const list = opt.value;
     const bad = !Array.isArray(list) || list.some((e) => typeof e !== 'string' || !e.trim());
-    const steps = bad ? [] : list.map((e) => tokenize(e).flat()).filter((e) => e.length);
+    const steps = bad ? [] : list.map((entry) => tokenize(entry)).filter((e) => e.length === 1 && e[0][0]).map(([words]) => words);
     if (bad || steps.length !== list.length) {
       if (!holder.errors.some((e) => e.source === opt.source)) holder.errors.push({ source: opt.source });
     } else {
@@ -1847,13 +2016,14 @@ function shipStepsConfig(cwd, ctx) {
   return cfg;
 }
 
-function matchShipStep(t, cwd, ctx) {
+function matchShipStep(t, cwd, ctx, viaShell = false) {
   if (!t.length) return null;
   const cfg = shipStepsConfig(cwd, ctx);
   if (!cfg) return null;
   const hit = cfg.steps.findIndex((e) => {
     const pathLike = e[0].includes('/');
-    const same = pathLike ? resolve(cfg.root, e[0]) === expandPath(t[0], cwd) : basename(t[0]) === e[0];
+    const path = expandPath(t[0], cwd);
+    const same = pathLike ? expandPath(e[0], cfg.root) === path && (t[0].includes('/') || (viaShell && existsSync(path))) : basename(t[0]) === e[0];
     return same && e.length <= t.length && e.slice(1).every((a, i) => t[i + 1] === a);
   });
   if (hit === -1) return null;
@@ -1861,7 +2031,7 @@ function matchShipStep(t, cwd, ctx) {
 }
 
 function evaluateShipStep(p) {
-  return `\`${p.command}\` is listed in shipSteps in ${p.source}. It ships something shipsafe cannot see from here. Gate what it ships (\`shipsafe check <file>\` or \`shipsafe check-dir <dir>\`), then run it.`;
+  return `\`${p.step}\` is listed in shipSteps in ${p.source}. It ships something shipsafe cannot see from here. Gate what it ships (\`shipsafe check <file>\` or \`shipsafe check-dir <dir>\`), then run it.`;
 }
 
 const IMAGE_SCAN_MAX_BYTES = MAX_UNPACKED_BYTES;
@@ -1870,6 +2040,14 @@ const IMAGE_INSPECT_TIMEOUT_MS = 20000;
 
 // DECISION: the image scan cap is 1 GiB (MAX_UNPACKED_BYTES), not 2 GiB, because docker save writes uncompressed layers, so the tar is about the inspect Size and the scanner refuses to unpack more than 1 GiB anyway.
 function scanLocalImage(prog, ref) {
+  try {
+    return scanImageArchive(prog, ref);
+  } catch (e) {
+    return { skipped: `shipsafe could not prepare or clean up the temporary image archive: ${e.message}` };
+  }
+}
+
+function scanImageArchive(prog, ref) {
   const bin = process.env.SHIPSAFE_DOCKER_BIN || prog;
   let size;
   try {
@@ -1892,12 +2070,17 @@ function scanLocalImage(prog, ref) {
       return { skipped: e.code === 'ETIMEDOUT' ? `${prog} save took longer than ${IMAGE_SAVE_TIMEOUT_MS / 1000}s` : `${prog} save failed` };
     }
     try {
-      return { report: checkTarball(tar, `local image ${ref}`) };
+      const savedBytes = statSync(tar).size;
+      if (savedBytes > IMAGE_SCAN_MAX_BYTES) return { skipped: `the saved archive is ${savedBytes} bytes, above the ${IMAGE_SCAN_MAX_BYTES} byte scan cap` };
+      const report = checkTarball(tar, `local image ${ref}`);
+      if (report.kind !== 'image') return { skipped: `${prog} save did not produce a recognizable image archive` };
+      const unscanned = report.warnings.filter((w) => /^layer\d+ is zstd-compressed and was not scanned$/.test(w));
+      return { report, unscanned };
     } catch (e) {
       return { skipped: `shipsafe could not read the saved image: ${e.message}` };
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 2 });
   }
 }
 
@@ -1908,23 +2091,26 @@ function evaluateImagePush(p) {
   if (opt.error) return opt.error;
   if (!opt.on) return null;
   if (p.loadOverSsh) return `\`docker save ... | ssh ... docker load\` ships an image to another host that shipsafe has not seen: every layer, deleted files, env and history go with it. First \`docker save -o /tmp/image.tar <image>\`, \`shipsafe check /tmp/image.tar\`, then load the checked file (\`ssh <host> docker load < /tmp/image.tar\`). (askOnDockerPush is on in ${opt.source})`;
-  const ref = p.ref && !/[$`]/.test(p.ref) ? p.ref : '<image>';
+  const ref = p.ref && /^(?:[a-z0-9]|\[[0-9a-f:.]+\])[a-z0-9._:/@-]*$/i.test(p.ref) ? p.ref : '<image>';
+  const recipeRef = ref.startsWith('[') ? `'${ref}'` : ref;
   const recipe = (r) => `\`docker save -o /tmp/image.tar ${r}\` (add --platform <os/arch> for a multi-platform image), \`shipsafe check /tmp/image.tar\`, then push`;
   const how = p.builds ? `\`${p.manager}\` builds and pushes in one step, so no one checks the image. Build with --load instead, then ${recipe('<image>')} with \`docker push <image>\`.`
     : p.compose ? `\`${p.manager}\` pushes every service image unchecked. For each image: ${recipe('<image>')}.`
-    : `\`${p.manager} ${ref}\` uploads an image shipsafe has not seen: every layer, deleted files, env and history ship with it. First ${recipe(ref)}.`;
-  const scan = !p.builds && !p.compose && p.prog && ref !== '<image>' && !ref.startsWith('-') ? scanLocalImage(p.prog, ref) : null;
+    : `\`${p.manager} ${ref}\` uploads an image shipsafe has not seen: every layer, deleted files, env and history ship with it. First ${recipe(recipeRef)}.`;
+  const scan = p.skipScan ? { skipped: p.skipScan } : p.prog && ref !== '<image>' ? scanLocalImage(p.prog, ref) : null;
   const tail = `(askOnDockerPush is on in ${opt.source})`;
   if (scan?.report && !scan.report.pass) {
     const lines = formatReport(scan.report).split('\n');
-    const shown = lines.length > REPORT_LINE_CAP ? [...lines.slice(0, REPORT_LINE_CAP - 1), `... ${lines.length - REPORT_LINE_CAP + 1} more lines; run \`${p.prog} save -o /tmp/image.tar ${ref}\` and \`shipsafe check /tmp/image.tar\` for the full report`, lines[lines.length - 1]] : lines;
-    return `\`${p.manager} ${ref}\` would upload an image that fails shipsafe's scan of the local image (\`${p.prog} save\`, every layer):\n${shown.join('\n')}\nDeleting a file in a later layer does not help: it stays readable in its earlier layer. Rebuild without these files (.dockerignore, a multi-stage build), then push. ${tail}`;
+    const shown = lines.length > REPORT_LINE_CAP ? [...lines.slice(0, REPORT_LINE_CAP - 1), `... ${lines.length - REPORT_LINE_CAP + 1} more lines; run \`${p.prog} save -o /tmp/image.tar ${recipeRef}\` and \`shipsafe check /tmp/image.tar\` for the full report`, lines[lines.length - 1]] : lines;
+    const coverage = scan.unscanned.length ? 'some layers were skipped' : 'every layer';
+    return `\`${p.manager} ${ref}\` would upload an image that fails shipsafe's scan of the local image (\`${p.prog} save\`, ${coverage}):\n${shown.join('\n')}\nDeleting a file in a later layer does not help: it stays readable in its earlier layer. Rebuild without these files (.dockerignore, a multi-stage build), then push. ${tail}`;
   }
-  if (scan?.report) {
+  if (scan?.report && !scan.unscanned.length) {
     const warns = scan.report.warnings.map((w) => ` WARN ${w}.`).join('');
     return `\`${p.manager} ${ref}\` uploads an image that shipsafe scanned locally just now: the local image scan passed (${scan.report.files} files across all layers, sha256 ${scan.report.sha256.slice(0, 12)}).${warns} It still ships to a registry; confirm the push. ${tail}`;
   }
-  return `${how}${scan ? ` Local image scan skipped: ${scan.skipped}.` : ''} ${tail}`;
+  const skipped = scan?.skipped ?? scan?.unscanned?.join(', ');
+  return `${how}${skipped ? ` Local image scan skipped: ${skipped}.` : ''} ${tail}`;
 }
 
 const ORCHESTRATORS = new Set(['lerna', 'changeset', 'semantic-release', 'release-it', 'np']);
@@ -2022,11 +2208,15 @@ function parseMakefile(text) {
     const v = /^([A-Za-z_][\w.]*)\s*(?:[:?+!]|::)?=\s*(.*)$/.exec(line);
     if (v) { vars.set(v[1], v[2]); continue; }
     const rule = /^([^:=\t][^:=]*?)\s*::?\s*(.*)$/.exec(line);
-    if (!rule || rule[2].includes('=')) continue;
+    if (!rule) continue;
+    const inline = rule[2].indexOf(';');
+    const prerequisites = inline === -1 ? rule[2] : rule[2].slice(0, inline);
+    if (prerequisites.includes('=')) continue;
     const names = rule[1].trim().split(/\s+/).filter((n) => n && !n.startsWith('.') && !/[%$]/.test(n));
     current = names;
     if (!first && names.length) first = names[0];
     for (const n of names) if (!targets.has(n)) targets.set(n, '');
+    if (inline !== -1) for (const n of names) targets.set(n, `${targets.get(n)}${rule[2].slice(inline + 1).trimStart().replace(/^[@+-]+/, '')}\n`);
   }
   const expand = (str, depth) => str.replace(/\$[({]([A-Za-z_][\w.]*)[)}]/g, (m, name) => {
     if (name === 'MAKE') return 'make';
@@ -2045,6 +2235,7 @@ function runMake(args, cwd, ctx) {
     const a = args[i];
     if (a === '-C' || a === '--directory') { if (args[i + 1]) dir = expandPath(args[++i], dir); continue; }
     if (a.startsWith('--directory=')) { dir = expandPath(a.slice(12), dir); continue; }
+    if (a.startsWith('-C') && a.length > 2) { dir = expandPath(a.slice(2), dir); continue; }
     if (a === '-f' || a === '--file' || a === '--makefile') { file = args[++i]; continue; }
     if (/^--(file|makefile)=/.test(a)) { file = a.slice(a.indexOf('=') + 1); continue; }
     if (a === '-j' || a === '--jobs' || a === '-l' || a === '--load-average') { if (/^\d+(\.\d+)?$/.test(args[i + 1] ?? '')) i++; continue; }
@@ -2424,7 +2615,7 @@ function bitbucketBranchFilters(root) {
   return globs.length ? [{ file: 'bitbucket-pipelines.yml', globs }] : [];
 }
 
-const gitRun = (cwd, args, input) => execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, input, ...(input === undefined && { encoding: 'utf8' }), maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'] });
+const gitRun = (cwd, args, input, env) => execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, input, env, ...(input === undefined && { encoding: 'utf8' }), maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'] });
 const PUSH_RULES = new Set(['sensitive-file', 'secret-token']);
 const MAX_PUSH_BLOBS = 5000;
 
@@ -2581,13 +2772,23 @@ function evaluateTagPush(p) {
 
 function scanSegment(seg, cwd, ctx) {
   if (ctx.depth > MAX_NESTING) throw new GuardError('the command nests shells or runners too deeply');
-  const t = unwrap(seg);
+  let execCwd = cwd;
+  const t = unwrap(seg, (dir) => { if (dir && !/[$`]/.test(dir)) execCwd = expandPath(dir, execCwd); });
   if (!t.length) return cwd;
+  if (execCwd !== cwd) {
+    scanSegment(t, execCwd, { ...ctx, wrapped: true });
+    return cwd;
+  }
   const prog = basename(t[0]).replace(/^(.+?)@.*$/, '$1').replace(/^eas-cli$/, 'eas');
   const nested = (tokens, computed = ctx.computed) => scanSegment(tokens, cwd, { ...ctx, depth: ctx.depth + 1, computed });
   if (prog === 'cd') {
-    const target = t[1];
-    if (target && target !== '-' && !/[$`]/.test(target)) return expandPath(target, cwd);
+    let k = 1;
+    while (/^-[LP]+$/.test(t[k] ?? '')) k++;
+    if (t[k] === '--') k++;
+    if (t !== seg && seg.slice(0, seg.length - t.length).some((token) => basename(token) === 'env')) return cwd;
+    const target = t[k];
+    if (target === undefined) return homedir();
+    if (target && target !== '-' && (!target.startsWith('-') || t[k - 1] === '--') && !/[$`]/.test(target)) return expandPath(target, cwd);
     return cwd;
   }
   const step = matchShipStep(t, cwd, ctx);
@@ -2596,15 +2797,20 @@ function scanSegment(seg, cwd, ctx) {
     return cwd;
   }
   if (SHELLS.has(prog)) {
-    const i = t.findIndex((a, k) => k > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
-    if (i !== -1 && t[i + 1] !== undefined) scanCommand(t[i + 1], cwd, { ...ctx, depth: ctx.depth + 1 });
-    else {
-      let k = 1;
-      while (k < t.length && t[k].startsWith('-')) k += t[k] === '-o' || t[k] === '+o' ? 2 : 1;
-      const wrapped = t[k] !== undefined ? matchShipStep(t.slice(k), cwd, ctx) : null;
-      if (wrapped) ctx.out.push(wrapped);
-      else if (t[k] !== undefined) runShellScript(t[k], t.slice(k + 1), cwd, ctx);
+    let k = 1;
+    for (; /^[-+]./.test(t[k] ?? ''); k++) {
+      const flag = t[k];
+      if (flag === '--') { k++; break; }
+      if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(flag)) {
+        if (t[k + 1] !== undefined) scanCommand(t[k + 1], cwd, { ...ctx, depth: ctx.depth + 1 });
+        return cwd;
+      }
+      if (flag === '-s' || flag === '--help' || flag === '--version') return cwd;
+      if (['-o', '+o', '-O', '+O', '--rcfile', '--init-file'].includes(flag)) k++;
     }
+    const wrapped = t[k] && t[k] !== '-' ? matchShipStep(t.slice(k), cwd, ctx, true) : null;
+    if (wrapped) ctx.out.push(wrapped);
+    else if (t[k] && t[k] !== '-') runShellScript(t[k], t.slice(k + 1), cwd, ctx);
     return cwd;
   }
   if (t[0].includes('/') || /\.(sh|bash|zsh)$/.test(t[0])) {
@@ -2678,14 +2884,22 @@ function scanSegment(seg, cwd, ctx) {
   }
   if (['docker', 'podman', 'docker-compose', 'podman-compose'].includes(prog)) {
     const r = findImagePush(prog, t.slice(1));
+    if (r?.prog && !r.skipScan && (t[0] !== prog || t !== seg || ctx.wrapped)) r.skipScan = 'the push uses a wrapped or explicitly selected executable. Save from the same image store';
     if (r) ctx.out.push({ ...r, cwd, dryRun: false, computed: ctx.computed, image: true });
     return cwd;
   }
   if (prog === 'xcrun' || prog === 'notarytool') {
     let k = 1;
     if (prog === 'xcrun') {
-      while (k < t.length && t[k].startsWith('-')) k += XCRUN_VALUE_OPTS.has(t[k]) ? 2 : 1;
-      if (basename(t[k] ?? '') !== 'notarytool') return cwd;
+      let find = false;
+      for (; k < t.length && t[k].startsWith('-'); k++) {
+        if (t[k] === '--') { k++; break; }
+        if (XCRUN_EXIT_OPTS.has(t[k])) return cwd;
+        if (t[k] === '-f' || t[k] === '--find') find = true;
+        if (t[k] === '-r' || t[k] === '--run') find = false;
+        if (XCRUN_VALUE_OPTS.has(t[k])) k++;
+      }
+      if (find || basename(t[k] ?? '') !== 'notarytool') return cwd;
       k++;
     }
     const r = findNotarySubmit(t.slice(k), cwd);
@@ -2693,7 +2907,7 @@ function scanSegment(seg, cwd, ctx) {
     return cwd;
   }
   if (prog === 'ssh') {
-    if (/(^|\s)(docker|podman)\s+(image\s+)?load(\s|$)/.test(t.slice(1).join(' '))) ctx.out.push({ manager: `${prog} docker load`, cwd, dryRun: false, computed: ctx.computed, image: true, loadOverSsh: true });
+    if (sshLoadsImage(t.slice(1))) ctx.out.push({ manager: `${prog} docker load`, cwd, dryRun: false, computed: ctx.computed, image: true, loadOverSsh: true });
     return cwd;
   }
   if (prog === 'gh') {
@@ -2701,12 +2915,9 @@ function scanSegment(seg, cwd, ctx) {
       ctx.out.push({ manager: 'gh pr merge', prMerge: true, cwd, dryRun: false, computed: ctx.computed, command: t.join(' ') });
       return cwd;
     }
-    if (t[1] === 'workflow' && t[2] === 'run' && !t.includes('--help') && !t.includes('-h')) {
-      const rest = t.slice(3);
-      const pos = deployPositionals(rest, GH_RUN_VALUE_OPTS);
-      const repoAt = rest.findIndex((a) => a === '-R' || a === '--repo' || a.startsWith('--repo='));
-      const remote = repoAt !== -1;
-      ctx.out.push({ manager: 'gh workflow run', workflowRun: true, workflow: pos[0] ?? null, remote, cwd, dryRun: false, computed: ctx.computed });
+    const workflow = findWorkflowRun(t.slice(1));
+    if (workflow) {
+      ctx.out.push({ ...workflow, manager: 'gh workflow run', workflowRun: true, cwd, dryRun: false, computed: ctx.computed });
       return cwd;
     }
     const r = findReleaseAssets(t.slice(1), cwd);
@@ -2727,7 +2938,8 @@ function scanSegment(seg, cwd, ctx) {
   const first = firstPositional(args);
   if (first !== -1 && ORCHESTRATORS.has(args[first])) return nested(args.slice(first));
   if (first !== -1 && (args[first] === 'run' || args[first] === 'run-script')) {
-    runScript(prog, args.slice(first + 1), cwd, ctx);
+    const prefix = prog === 'npm' ? optionValue(args, '--prefix') : undefined;
+    if (!prefix || !/[$`]/.test(prefix)) runScript(prog, args.slice(first + 1), prefix ? expandPath(prefix, cwd) : cwd, ctx);
     return cwd;
   }
   if (first !== -1 && RUNNER_SUBCOMMANDS.has(args[first]) && !(prog === 'yarn' && args[first] === 'x')) {
@@ -2784,7 +2996,7 @@ function evaluateRelease(p) {
   if (p.error) return p.error;
   for (const file of p.assets) {
     if (OPAQUE_PACKAGE.test(file)) return `${p.manager === 'gh release' ? 'release asset' : `\`${p.manager}\` upload`} ${file} is an installer or disk image shipsafe cannot read. It usually wraps an app bundle or a build directory: run \`shipsafe check-dir <that directory>\` (or \`shipsafe check\` on a zip of it) before you package it, then upload.`;
-    if (!SCANNABLE_ASSET.test(file)) {
+    if (p.manager !== 'notarytool submit' && !SCANNABLE_ASSET.test(file)) {
       if (NESTED_ARCHIVE.test(file)) return `release asset ${file} is an archive shipsafe cannot scan yet. Check its contents yourself, or attach a .tgz that passes \`shipsafe check\`.`;
       continue;
     }
@@ -2800,29 +3012,127 @@ function evaluateRelease(p) {
   return null;
 }
 
+function workflowScalar(value) {
+  const single = /^'((?:''|[^'])*)'[ \t]*(?:#.*)?$/.exec(value);
+  if (single) return single[1].replace(/''/g, "'");
+  const double = /^("(?:\\.|[^"\\])*")[ \t]*(?:#.*)?$/.exec(value);
+  if (double) {
+    try { return JSON.parse(double[1]); } catch { return double[1].slice(1, -1); }
+  }
+  return value.replace(/(?:^|[ \t]+)#.*$/, '').trimEnd();
+}
+
+function workflowTitle(body) {
+  return workflowScalar(/^\uFEFF?(?:name|"name"|'name')[ \t]*:[ \t]+([^\r\n]*)/m.exec(body)?.[1] ?? '');
+}
+
+function workflowShipStep(body) {
+  const lines = body.split(/\r?\n/).filter((line) => !/^[ \t]*#/.test(line));
+  const indent = (line) => line.length - line.trimStart().length;
+  for (let i = 0; i < lines.length; i++) {
+    const field = /^( *)(-[ \t]+)?(run|uses):[ \t]+(.+)$/.exec(lines[i]);
+    if (!field) continue;
+    const [, spaces, dash, key, raw] = field;
+    const value = workflowScalar(raw);
+    const depth = spaces.length + (dash?.length ?? 0);
+    if (key === 'uses') {
+      const action = /^(docker\/build-push-action|softprops\/action-gh-release|pypa\/gh-action-pypi-publish|goreleaser\/goreleaser-action)@/i.exec(value)?.[1];
+      if (!action) continue;
+      if (/^(?:softprops|pypa)\//i.test(action)) return action;
+      let start = i;
+      let end = i + 1;
+      while (!dash && start > 0 && indent(lines[start - 1]) >= depth && lines[start - 1].trim()) start--;
+      while (end < lines.length && (!lines[end].trim() || indent(lines[end]) >= depth)) end++;
+      const inputs = lines.slice(start, end).join('\n');
+      if (/^goreleaser\//i.test(action)) {
+        const args = workflowScalar(/^ *args:[ \t]+(.+)$/m.exec(inputs)?.[1] ?? '');
+        if (/^ *install-only:[ \t]*["']?true\b/im.test(inputs) || /^(build|check|healthcheck|init)\b|(?:^|\s)--(?:snapshot|skip=publish)\b/.test(args)) continue;
+        return action;
+      }
+      if (/^ *push:[ \t]*["']?(?:true\b|\$\{\{)/im.test(inputs) || /type=registry\b|type=image,[^\n]*\bpush=true\b/i.test(inputs)) return action;
+      continue;
+    }
+    let script = value;
+    if (/^[|>][1-9+-]{0,2}$/.test(value)) {
+      let end = i + 1;
+      while (end < lines.length && (!lines[end].trim() || indent(lines[end]) > depth)) end++;
+      script = lines.slice(i + 1, end).map((line) => line.trimStart()).join(value.startsWith('>') ? ' ' : '\n');
+      i = end - 1;
+    }
+    const segments = tokenize(script, true);
+    for (const segment of segments) {
+      const first = segment.findIndex((arg) => !['if', 'then', 'else', 'elif', 'do', '!', '{'].includes(arg));
+      if (first < 0) continue;
+      let tokens = unwrap(segment.slice(first));
+      if (RUNNERS.has(tokens[0])) tokens = deployPositionals(tokens.slice(1), RUNNER_VALUE_OPTS);
+      if (/^python(?:\d(?:\.\d+)?)?$/.test(tokens[0]) && tokens[1] === '-m') tokens = tokens.slice(2);
+      if (!tokens.length) continue;
+      const prog = basename(tokens[0]);
+      const args = tokens.slice(1);
+      if (SHELLS.has(prog)) {
+        const at = args.findIndex((arg) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg));
+        if (at !== -1 && args[at + 1]) segments.push(...tokenize(args[at + 1], true));
+        continue;
+      }
+      if (/^(npm|pnpm|yarn|bun|cargo|wrangler)$/.test(prog) && args.some((arg) => /^--dry-run(?:=true)?$/.test(arg))) continue;
+      if (['docker', 'podman'].includes(prog)) {
+        const image = findImagePush(prog, args);
+        if (image) return image.manager;
+      }
+      if (prog === 'aws') {
+        const [service, operation, src, dst] = deployPositionals(args, AWS_VALUE_OPTS);
+        if (service === 's3' && operation === 'sync' && !args.includes('--dryrun') && !/^s3:\/\//i.test(src) && /^s3:\/\//i.test(dst)) return 'aws s3 sync';
+      }
+      if (prog === 'goreleaser' && (args.includes('--snapshot') || args.includes('--skip=publish'))) continue;
+      let commandArgs = args;
+      if (MANAGERS.has(prog)) commandArgs = positionals(args);
+      if (prog === 'wrangler') commandArgs = deployPositionals(args, DEPLOY_VALUE_OPTS.wrangler);
+      const step = WORKFLOW_SHIP_STEP.exec([prog, ...commandArgs].join(' '))?.[0];
+      if (step) return step;
+    }
+  }
+  return null;
+}
+
 function evaluateWorkflowRun(p) {
   if (!p.workflow) return null;
   const arg = p.workflow;
-  const git = gitCommonDir(p.cwd);
-  let file = null;
-  if (!p.remote && git) {
-    const dir = join(git.root, '.github', 'workflows');
-    if (existsSync(dir) && statSync(dir).isDirectory()) {
-      const names = readdirSync(dir).filter((n) => /\.ya?ml$/i.test(n)).sort();
-      const base = basename(arg);
-      file = names.find((n) => n === base || n === `${base}.yml` || n === `${base}.yaml`) ?? null;
-      if (!file) file = names.find((n) => (/^name:\s*["']?(.*?)["']?\s*(#.*)?$/m.exec(readFileSync(join(dir, n), 'utf8'))?.[1] ?? '').toLowerCase() === arg.toLowerCase()) ?? null;
-      if (file) {
-        const body = readFileSync(join(dir, file), 'utf8').split(/\r?\n/).filter((l) => !l.trimStart().startsWith('#')).join('\n');
-        const title = /^name:\s*["']?(.*?)["']?\s*(#.*)?$/m.exec(body)?.[1] ?? '';
-        const step = WORKFLOW_SHIP_STEP.exec(body)?.[0];
-        const named = SCRIPT_NAME.test(file) || SCRIPT_NAME.test(title);
-        if (!step && !named) return null;
-        const why = step ? `runs \`${step.trim()}\`` : 'is named for a release or deploy';
+  let unreadable = false;
+  try {
+    const git = p.remote ? null : gitCommonDir(p.cwd);
+    if (git && !/^[+-]?\d+$/.test(arg)) {
+      const dir = join(git.root, '.github', 'workflows');
+      const byFile = /\.ya?ml$/i.test(arg);
+      const names = byFile && p.ref && basename(arg) === arg ? [arg] : readdirSync(dir).filter((n) => byFile ? n === arg : /\.ya?ml$/i.test(n)).sort();
+      for (const file of names) {
+        let body;
+        let title = '';
+        try {
+          if (!p.ref || !byFile) {
+            const path = join(dir, file);
+            if (!statSync(path).isFile()) continue;
+            body = readFileSync(path, 'utf8');
+            title = workflowTitle(body);
+            if (!byFile && title.toLowerCase() !== arg.toLowerCase()) continue;
+          }
+          if (p.ref) {
+            body = gitRun(git.root, ['show', '--no-textconv', '--end-of-options', `${p.ref}:.github/workflows/${file}`], undefined, { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' });
+          }
+        } catch (e) {
+          if (p.ref || !['ENOENT', 'ENOTDIR'].includes(e.code)) unreadable = true;
+          continue;
+        }
+        const step = workflowShipStep(body);
+        const named = SCRIPT_NAME.test(file) || SCRIPT_NAME.test(title) || SCRIPT_NAME.test(workflowTitle(body));
+        if (!step && !named) continue;
+        const why = step ? `runs \`${step}\`` : 'is named for a release or deploy';
         return `\`gh workflow run ${arg}\` starts .github/workflows/${file}, which ${why}. It builds and ships on the CI runner, so shipsafe cannot check what it publishes from here. Gate the same artifact locally first (build it, then \`shipsafe check <file>\` or \`shipsafe check-dir <dir>\`), or review the workflow before you dispatch it.`;
       }
     }
+  } catch (e) {
+    unreadable = !['ENOENT', 'ENOTDIR'].includes(e.code);
   }
+  if (unreadable) return `shipsafe could not read the local workflow for \`gh workflow run ${arg}\`${p.ref ? ' at the requested ref' : ''}. Review the workflow before you dispatch it.`;
   if (!SCRIPT_NAME.test(arg)) return null;
   return `\`gh workflow run ${arg}\` dispatches a workflow named for a release or deploy${p.remote ? ' in another repository' : ''}, which shipsafe cannot read from here. It ships from the CI runner, so gate the same artifact locally first (\`shipsafe check <file>\`), or review the workflow before you dispatch it.`;
 }
@@ -2833,7 +3143,7 @@ function evaluatePublish(p) {
 }
 
 function evaluateOne(p) {
-  if (p.shipConfigError) return `shipSteps in ${p.shipConfigError} must be an array of non-empty strings, so no ship step could be matched. Fix it.`;
+  if (p.shipConfigError) return `shipSteps in ${p.shipConfigError} must be an array of non-empty strings with one command per entry, so no ship step could be matched. Fix it.`;
   if (p.shipStep) return evaluateShipStep(p);
   if (p.tagPush) return [evaluateTagPush(p), evaluateBranchPush(p)].filter(Boolean).join('\n') || null;
   if (p.prMerge) return evaluatePrMerge(p);

@@ -795,7 +795,7 @@ test('macOS app zip: asar expanded, AppleDouble dropped, size and test paths ign
     'Contents/Resources/test/fixture.txt': 'x\n',
   }, { zipRoot: '' }));
   assert.equal(apple.report.kind, 'macapp');
-  assert.equal(apple.code, 0, JSON.stringify(apple.report?.findings));
+  assert.deepEqual([apple.code, rules(apple.report)], [1, ['source-map']]);
   const big = check(appZip('mac-big.zip', { ...macTree, 'Contents/Frameworks/Big.dylib': Buffer.alloc(5 * 1024 * 1024 + 1024, 1) }));
   assert.equal(big.code, 0, JSON.stringify(big.report?.findings));
 });

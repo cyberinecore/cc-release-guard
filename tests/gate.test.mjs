@@ -615,6 +615,10 @@ test('gh release create and upload gate attached tarballs', () => {
   assert.match(hook('gh release create v1 app.zip', rel).permissionDecisionReason, /could not check .*app\.zip/);
   writeFileSync(join(rel, 'app.7z'), '7z\n');
   assert.match(hook('gh release create v1 app.7z', rel).permissionDecisionReason, /cannot scan yet/);
+  writeFileSync(join(rel, 'App.dmg'), 'dmg\n');
+  assert.match(hook('gh release upload v1 App.dmg', rel).permissionDecisionReason, /installer or disk image/);
+  assert.match(hook('gh release create v1 clean.tgz *.dmg', rel).permissionDecisionReason, /App\.dmg is an installer/);
+  assert.match(hook('gh release upload v1 missing.msi', rel).permissionDecisionReason, /installer or disk image/);
   assert.equal(hook('gh release create v1 --generate-notes', rel), null);
   assert.equal(hook('gh release view v1', rel), null);
 });

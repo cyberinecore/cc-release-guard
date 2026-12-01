@@ -112,6 +112,13 @@ write(proj, {
   'scripts/build.sh': '#!/bin/sh\nnpm publish\n',
   'scripts/release-mac.sh': '#!/bin/sh\nxcrun notarytool submit app.zip --wait\n',
 });
+// Release assets shipsafe cannot open, and workflows a dispatch would start.
+const relOpaque = write(join(root, 'rel-opaque'), { 'app.dmg': 'dmg\n', 'app.pkg': 'xar\n', SHA256SUMS: 'x\n' });
+write(proj, {
+  '.github/workflows/ci.yml': 'name: CI\non: workflow_dispatch\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n      # - run: npm publish\n',
+  '.github/workflows/build-and-push.yml': 'name: Images\non: workflow_dispatch\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker push ghcr.io/probe/app\n',
+  '.github/workflows/preview-deploy.yml': 'name: preview-deploy\non: workflow_dispatch\njobs:\n  go:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n',
+});
 
 // Real git repositories with a bare remote, for the askOnBranchPush opt-in.
 const git = (cwd, ...args) => {
@@ -347,6 +354,21 @@ const rows = [
   [MISS, 'bash scripts/build.sh', proj],
   [MISS, 'bash scripts/release-mac.sh', proj],
   [MISS, 'bash scripts/deploy-frontend.sh', empty],
+  // 9. release assets shipsafe cannot open, and workflow dispatches that ship
+  [SEEN, 'gh release upload v1 app.dmg', relOpaque, /installer or disk image/],
+  [SEEN, 'gh release create v1 app.pkg --notes x', relOpaque, /installer or disk image/],
+  [MISS, 'gh release upload v1 SHA256SUMS', relOpaque],
+  [SEEN, 'gh workflow run release.yml', proj, /release\.yml, which runs `npm publish`/],
+  [SEEN, 'gh workflow run release.yml -f tag=v1 --ref main', proj, /release\.yml/],
+  [SEEN, 'gh workflow run build-and-push.yml', proj, /docker push/],
+  [SEEN, 'gh workflow run Images', proj, /build-and-push\.yml/],
+  [SEEN, 'gh workflow run preview-deploy', proj, /named for a release or deploy/],
+  [SEEN, 'gh workflow run deploy.yml -R probe/other', empty, /another repository/],
+  [MISS, 'gh workflow run ci.yml', proj],
+  [MISS, 'gh workflow run ci.yml', empty],
+  [MISS, 'gh workflow list', proj],
+  [MISS, 'gh workflow view release.yml', proj],
+  [MISS, 'gh workflow run --help', proj],
   // must stay silent
   [MISS, 'echo "npm publish"', proj],
   [MISS, 'grep publish README.md', proj],

@@ -1603,6 +1603,9 @@ function findDeploy(prog, args, cwd) {
 }
 const GH_VALUE_OPTS = new Set(['-t', '--title', '-n', '--notes', '-F', '--notes-file', '--target', '--discussion-category', '-R', '--repo', '--notes-start-tag', '--notes-from-tag']);
 const SCANNABLE_ASSET = /\.(tgz|tar\.gz|zip|vsix|asar|nupkg|snupkg|jar|gem|whl|crate)$/i;
+const OPAQUE_PACKAGE = /\.(dmg|pkg|mpkg|exe|msi|msix|appx|appimage|deb|rpm|apk|aab|ipa|snap|flatpak|iso)$/i;
+const GH_RUN_VALUE_OPTS = new Set(['-r', '--ref', '-f', '--raw-field', '-F', '--field', '-R', '--repo', '--json']);
+const WORKFLOW_SHIP_STEP = /\b(npm|pnpm|yarn|bun)\s+(npm\s+)?publish\b|\btwine\s+upload\b|\buv\s+publish\b|\bpoetry\s+publish\b|\bcargo\s+publish\b|\b(docker|podman)\s+(buildx\s+)?push\b|docker\/build-push-action|\bgh\s+release\s+(create|upload)\b|softprops\/action-gh-release|pypa\/gh-action-pypi-publish|goreleaser|\bwrangler\b[^\n]*\bdeploy\b|\bs3\s+sync\b|\b(vsce|ovsx)\s+publish\b|\bgem\s+push\b|\bnuget\s+push\b/i;
 
 function findReleaseAssets(args, cwd) {
   const pos = deployPositionals(args, GH_VALUE_OPTS);
@@ -2536,6 +2539,14 @@ function scanSegment(seg, cwd, ctx) {
       ctx.out.push({ manager: 'gh pr merge', prMerge: true, cwd, dryRun: false, computed: ctx.computed, command: t.join(' ') });
       return cwd;
     }
+    if (t[1] === 'workflow' && t[2] === 'run' && !t.includes('--help') && !t.includes('-h')) {
+      const rest = t.slice(3);
+      const pos = deployPositionals(rest, GH_RUN_VALUE_OPTS);
+      const repoAt = rest.findIndex((a) => a === '-R' || a === '--repo' || a.startsWith('--repo='));
+      const remote = repoAt !== -1;
+      ctx.out.push({ manager: 'gh workflow run', workflowRun: true, workflow: pos[0] ?? null, remote, cwd, dryRun: false, computed: ctx.computed });
+      return cwd;
+    }
     const r = findReleaseAssets(t.slice(1), cwd);
     if (r) ctx.out.push({ ...r, manager: 'gh release', cwd, dryRun: false, computed: ctx.computed, release: true });
     return cwd;
@@ -2608,6 +2619,7 @@ function evaluateDeploy(p) {
 function evaluateRelease(p) {
   if (p.error) return p.error;
   for (const file of p.assets) {
+    if (OPAQUE_PACKAGE.test(file)) return `${p.manager === 'gh release' ? 'release asset' : `\`${p.manager}\` upload`} ${file} is an installer or disk image shipsafe cannot read. It usually wraps an app bundle or a build directory: run \`shipsafe check-dir <that directory>\` (or \`shipsafe check\` on a zip of it) before you package it, then upload.`;
     if (!SCANNABLE_ASSET.test(file)) {
       if (NESTED_ARCHIVE.test(file)) return `release asset ${file} is an archive shipsafe cannot scan yet. Check its contents yourself, or attach a .tgz that passes \`shipsafe check\`.`;
       continue;
@@ -2624,6 +2636,33 @@ function evaluateRelease(p) {
   return null;
 }
 
+function evaluateWorkflowRun(p) {
+  if (!p.workflow) return null;
+  const arg = p.workflow;
+  const git = gitCommonDir(p.cwd);
+  let file = null;
+  if (!p.remote && git) {
+    const dir = join(git.root, '.github', 'workflows');
+    if (existsSync(dir) && statSync(dir).isDirectory()) {
+      const names = readdirSync(dir).filter((n) => /\.ya?ml$/i.test(n)).sort();
+      const base = basename(arg);
+      file = names.find((n) => n === base || n === `${base}.yml` || n === `${base}.yaml`) ?? null;
+      if (!file) file = names.find((n) => (/^name:\s*["']?(.*?)["']?\s*(#.*)?$/m.exec(readFileSync(join(dir, n), 'utf8'))?.[1] ?? '').toLowerCase() === arg.toLowerCase()) ?? null;
+      if (file) {
+        const body = readFileSync(join(dir, file), 'utf8').split(/\r?\n/).filter((l) => !l.trimStart().startsWith('#')).join('\n');
+        const title = /^name:\s*["']?(.*?)["']?\s*(#.*)?$/m.exec(body)?.[1] ?? '';
+        const step = WORKFLOW_SHIP_STEP.exec(body)?.[0];
+        const named = SCRIPT_NAME.test(file) || SCRIPT_NAME.test(title);
+        if (!step && !named) return null;
+        const why = step ? `runs \`${step.trim()}\`` : 'is named for a release or deploy';
+        return `\`gh workflow run ${arg}\` starts .github/workflows/${file}, which ${why}. It builds and ships on the CI runner, so shipsafe cannot check what it publishes from here. Gate the same artifact locally first (build it, then \`shipsafe check <file>\` or \`shipsafe check-dir <dir>\`), or review the workflow before you dispatch it.`;
+      }
+    }
+  }
+  if (!SCRIPT_NAME.test(arg)) return null;
+  return `\`gh workflow run ${arg}\` dispatches a workflow named for a release or deploy${p.remote ? ' in another repository' : ''}, which shipsafe cannot read from here. It ships from the CI runner, so gate the same artifact locally first (\`shipsafe check <file>\`), or review the workflow before you dispatch it.`;
+}
+
 function evaluatePublish(p) {
   const reason = evaluateOne(p);
   return reason && p.via ? `via ${p.via}: ${reason}` : reason;
@@ -2632,6 +2671,7 @@ function evaluatePublish(p) {
 function evaluateOne(p) {
   if (p.tagPush) return [evaluateTagPush(p), evaluateBranchPush(p)].filter(Boolean).join('\n') || null;
   if (p.prMerge) return evaluatePrMerge(p);
+  if (p.workflowRun) return evaluateWorkflowRun(p);
   if (p.image) return evaluateImagePush(p);
   if (p.cargo) return evaluateCargo(p);
   if (p.release) return evaluateRelease(p);

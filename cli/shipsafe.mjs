@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -617,6 +617,7 @@ function expandNestedAsar(entries, warnings) {
   return out;
 }
 
+const IMAGE_XDG_DIRS = new Set(['bin', 'lib', 'share', 'state', 'cache']);
 const IMAGE_VENDOR_PATHS = /^(etc\/ssl|etc\/pki|usr\/share|usr\/lib|usr\/local\/lib|lib|usr\/local\/share\/ca-certificates)\/|(^|\/)(node_modules|site-packages|dist-packages|vendor)\//;
 
 function readImage(outer) {
@@ -971,6 +972,7 @@ export function checkTarball(file, label, { asset = false } = {}) {
     else if (e.type === '3' || e.type === '4' || e.type === '6') note(path, 'device or fifo entry');
     else if (!['0', '7', '5'].includes(e.type)) note(path, `unknown tar entry type ${JSON.stringify(e.type)}`);
   }
+  const localDirs = new Set();
   const seen = new Set();
   for (const f of files) {
     if (seen.has(f.path)) note(f.path, 'duplicate path; the last copy wins on install, every copy was scanned');
@@ -1024,6 +1026,14 @@ export function checkTarball(file, label, { asset = false } = {}) {
     if (kind === 'macapp' && (/\.pdb$/i.test(f.path) || f.path.split('/').some((seg) => /\.dSYM$/i.test(seg)))) hits.push(['native-debug-info', 'debug symbols map the binary back to source paths and sometimes source']);
     if (kind === 'image') {
       if (IMAGE_VENDOR_PATHS.test(f.inner)) hits = hits.filter(([rule]) => rule !== 'sensitive-file');
+      const segs = f.inner.split('/');
+      const localAt = segs.slice(0, -1).indexOf('.local');
+      const localDir = localAt === -1 || IMAGE_VENDOR_PATHS.test(f.inner) || IMAGE_XDG_DIRS.has(segs[localAt + 1]) ? null : `${f.layer}/${segs.slice(0, localAt + 1).join('/')}`;
+      if (localDir && !localDirs.has(localDir)) {
+        localDirs.add(localDir);
+        const count = files.filter((x) => x.layer === f.layer && x.inner.startsWith(`${segs.slice(0, localAt + 1).join('/')}/`)).length;
+        hits.push(['sensitive-file', `.local/ holds local credentials and notes (${count} file${count === 1 ? '' : 's'} in this layer)`]);
+      }
       if (f.deletedIn) hits = hits.map(([rule, detail]) => [rule, `${detail ? `${detail}; ` : ''}deleted in ${f.deletedIn} but still readable in ${f.layer}`]);
     }
     if (kind === 'helm' && /(^|\/)values[^/]*\.ya?ml$/i.test(f.path)) {
@@ -1793,7 +1803,7 @@ function findImagePush(prog, args) {
   const compose = prog === 'docker-compose' || prog === 'podman-compose';
   const pos = deployPositionals(args, new Set([...CONTAINER_GLOBAL_OPTS, ...IMAGE_PUSH_VALUE_OPTS]));
   const [sub, next] = compose ? ['compose', pos[0]] : pos;
-  if (sub === 'push' || (sub === 'image' && next === 'push')) return { manager: `${prog} push`, ref: pos[sub === 'push' ? 1 : 2] ?? null };
+  if (sub === 'push' || (sub === 'image' && next === 'push')) return { manager: `${prog} push`, prog, ref: pos[sub === 'push' ? 1 : 2] ?? null };
   if (sub === 'compose' && pos.includes('push')) return { manager: compose ? `${prog} push` : `${prog} compose push`, compose: true };
   if (sub === 'build' && registryOutput(args)) return { manager: `${prog} build --push`, builds: true };
   if (sub === 'buildx' && ['build', 'b', 'bake'].includes(next) && registryOutput(args)) return { manager: `${prog} buildx ${next} --push`, builds: true };
@@ -1854,6 +1864,45 @@ function evaluateShipStep(p) {
   return `\`${p.command}\` is listed in shipSteps in ${p.source}. It ships something shipsafe cannot see from here. Gate what it ships (\`shipsafe check <file>\` or \`shipsafe check-dir <dir>\`), then run it.`;
 }
 
+const IMAGE_SCAN_MAX_BYTES = MAX_UNPACKED_BYTES;
+const IMAGE_SAVE_TIMEOUT_MS = 120000;
+const IMAGE_INSPECT_TIMEOUT_MS = 20000;
+
+// DECISION: the image scan cap is 1 GiB (MAX_UNPACKED_BYTES), not 2 GiB, because docker save writes uncompressed layers, so the tar is about the inspect Size and the scanner refuses to unpack more than 1 GiB anyway.
+function scanLocalImage(prog, ref) {
+  const bin = process.env.SHIPSAFE_DOCKER_BIN || prog;
+  let size;
+  try {
+    const out = execFileSync(bin, ['image', 'inspect', ref], { encoding: 'utf8', timeout: IMAGE_INSPECT_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+    size = JSON.parse(out)?.[0]?.Size;
+  } catch (e) {
+    if (e.code === 'ENOENT') return { skipped: `${prog} is not installed here` };
+    if (e.code === 'ETIMEDOUT') return { skipped: `${prog} image inspect did not answer within ${IMAGE_INSPECT_TIMEOUT_MS / 1000}s` };
+    if (e instanceof SyntaxError) return { skipped: `${prog} image inspect printed no JSON` };
+    return { skipped: `${ref} is not a local image, or the ${prog} daemon is not reachable` };
+  }
+  if (!Number.isFinite(size)) return { skipped: `${prog} image inspect reported no image size` };
+  if (size > IMAGE_SCAN_MAX_BYTES) return { skipped: `the image is ${size} bytes, above the ${IMAGE_SCAN_MAX_BYTES} byte scan cap` };
+  const dir = mkdtempSync(join(tmpdir(), 'shipsafe-image-'));
+  try {
+    const tar = join(dir, 'image.tar');
+    try {
+      execFileSync(bin, ['save', '-o', tar, ref], { timeout: IMAGE_SAVE_TIMEOUT_MS, killSignal: 'SIGKILL', stdio: 'ignore' });
+    } catch (e) {
+      return { skipped: e.code === 'ETIMEDOUT' ? `${prog} save took longer than ${IMAGE_SAVE_TIMEOUT_MS / 1000}s` : `${prog} save failed` };
+    }
+    try {
+      return { report: checkTarball(tar, `local image ${ref}`) };
+    } catch (e) {
+      return { skipped: `shipsafe could not read the saved image: ${e.message}` };
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const REPORT_LINE_CAP = 40;
+
 function evaluateImagePush(p) {
   const opt = localOptIn(p.cwd, 'askOnDockerPush');
   if (opt.error) return opt.error;
@@ -1864,7 +1913,18 @@ function evaluateImagePush(p) {
   const how = p.builds ? `\`${p.manager}\` builds and pushes in one step, so no one checks the image. Build with --load instead, then ${recipe('<image>')} with \`docker push <image>\`.`
     : p.compose ? `\`${p.manager}\` pushes every service image unchecked. For each image: ${recipe('<image>')}.`
     : `\`${p.manager} ${ref}\` uploads an image shipsafe has not seen: every layer, deleted files, env and history ship with it. First ${recipe(ref)}.`;
-  return `${how} (askOnDockerPush is on in ${opt.source})`;
+  const scan = !p.builds && !p.compose && p.prog && ref !== '<image>' && !ref.startsWith('-') ? scanLocalImage(p.prog, ref) : null;
+  const tail = `(askOnDockerPush is on in ${opt.source})`;
+  if (scan?.report && !scan.report.pass) {
+    const lines = formatReport(scan.report).split('\n');
+    const shown = lines.length > REPORT_LINE_CAP ? [...lines.slice(0, REPORT_LINE_CAP - 1), `... ${lines.length - REPORT_LINE_CAP + 1} more lines; run \`${p.prog} save -o /tmp/image.tar ${ref}\` and \`shipsafe check /tmp/image.tar\` for the full report`, lines[lines.length - 1]] : lines;
+    return `\`${p.manager} ${ref}\` would upload an image that fails shipsafe's scan of the local image (\`${p.prog} save\`, every layer):\n${shown.join('\n')}\nDeleting a file in a later layer does not help: it stays readable in its earlier layer. Rebuild without these files (.dockerignore, a multi-stage build), then push. ${tail}`;
+  }
+  if (scan?.report) {
+    const warns = scan.report.warnings.map((w) => ` WARN ${w}.`).join('');
+    return `\`${p.manager} ${ref}\` uploads an image that shipsafe scanned locally just now: the local image scan passed (${scan.report.files} files across all layers, sha256 ${scan.report.sha256.slice(0, 12)}).${warns} It still ships to a registry; confirm the push. ${tail}`;
+  }
+  return `${how}${scan ? ` Local image scan skipped: ${scan.skipped}.` : ''} ${tail}`;
 }
 
 const ORCHESTRATORS = new Set(['lerna', 'changeset', 'semantic-release', 'release-it', 'np']);

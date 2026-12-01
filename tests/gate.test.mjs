@@ -3,15 +3,18 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fakeDocker } from './fake-docker.mjs';
 
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '../cli/shipsafe.mjs');
 const via = (...words) => words.join(' ');
 const root = mkdtempSync(join(tmpdir(), 'shipsafe-test-'));
+const fake = fakeDocker(join(root, 'fake-docker'));
+process.env.SHIPSAFE_DOCKER_BIN = fake.bin;
 
 function pack(name, files, pkgExtra = {}) {
   const dir = join(root, name);
@@ -1086,6 +1089,57 @@ test('docker push asks only when .claude/shipsafe.json opts in', () => {
   assert.equal(hook('docker push localhost:5000/app:1', sub), null, 'the nearest file wins');
   writeFileSync(join(sub, '.claude/shipsafe.json'), '{oops');
   assert.match(hook('docker push x', sub).permissionDecisionReason, /not valid JSON/);
+});
+
+test('docker push scans the local image layers before it asks', () => {
+  const proj = join(root, 'docker-scan-proj');
+  mkdirSync(join(proj, '.claude'), { recursive: true });
+  const probeValue = 'np' + 'm_' + 'x'.repeat(36);
+  fake.addImage('scan/leaky:1', { files: { 'app/index.js': 'a()\n', 'app/.env': 'X=1\n', 'srv/.local/notes/creds.txt': 'pw\n', 'srv/.local/notes/more.txt': 'pw\n' }, env: [`NPM_TOKEN=${probeValue}`] });
+  fake.addImage('scan/clean:1', { files: { 'app/index.js': 'a()\n', 'root/.local/bin/tool': 'x\n', 'usr/local/lib/python3/site-packages/x/.env': 'x\n' } });
+  fake.addSizeOnly('scan/huge:1', 5 * 1024 ** 3);
+  fake.addSizeOnly('scan/broken:1', 10);
+  assert.equal(hook('docker push scan/leaky:1', proj), null, 'opt-in off stays silent');
+  assert.equal(fake.savedPaths().length, 0, 'no scan without the opt-in');
+  writeFileSync(join(proj, '.claude/shipsafe.json'), JSON.stringify({ askOnDockerPush: true }));
+  const leakyAsk = hook('docker push scan/leaky:1', proj);
+  assert.equal(leakyAsk.permissionDecision, 'ask');
+  const reason = leakyAsk.permissionDecisionReason;
+  assert.match(reason, /fails shipsafe's scan of the local image/);
+  assert.match(reason, /FAIL {1,}sensitive-file {1,}layer1\/app\/\.env/);
+  assert.match(reason, /FAIL {1,}sensitive-file {1,}layer1\/srv\/\.local\/notes\/creds\.txt: \.local\/ holds local credentials and notes \(2 files in this layer\)/);
+  assert.equal((reason.match(/\.local\/ holds/g) ?? []).length, 1, 'one finding per .local directory');
+  assert.match(reason, /FAIL {1,}secret-token {1,}config\/Env/);
+  assert.doesNotMatch(reason, new RegExp(probeValue), 'the token value never reaches the ask');
+  assert.doesNotMatch(reason, /layer1\/root|site-packages/);
+  const clean = hook('podman push scan/clean:1', proj);
+  assert.equal(clean.permissionDecision, 'ask');
+  assert.match(clean.permissionDecisionReason, /local image scan passed/);
+  assert.match(clean.permissionDecisionReason, /askOnDockerPush is on/);
+  assert.doesNotMatch(clean.permissionDecisionReason, /skipped/);
+  const huge = hook('docker push scan/huge:1', proj).permissionDecisionReason;
+  assert.match(huge, /Local image scan skipped: the image is \d+ bytes, above the \d+ byte scan cap/);
+  assert.match(huge, /docker save -o \/tmp\/image\.tar scan\/huge:1/);
+  assert.match(hook('docker push scan/absent:1', proj).permissionDecisionReason, /Local image scan skipped: scan\/absent:1 is not a local image/);
+  assert.match(hook('docker push scan/broken:1', proj).permissionDecisionReason, /Local image scan skipped: docker save failed/);
+  assert.match(hook('docker push "$IMAGE"', proj).permissionDecisionReason, /docker save -o \/tmp\/image\.tar <image>/);
+  assert.doesNotMatch(hook('docker push "$IMAGE"', proj).permissionDecisionReason, /scan skipped/);
+  assert.doesNotMatch(hook('docker compose push', proj).permissionDecisionReason, /scan skipped/);
+  const saved = fake.savedPaths();
+  assert.ok(saved.length >= 3);
+  for (const f of saved) assert.ok(!existsSync(f), `the temp image ${f} is deleted`);
+  const real = process.env.SHIPSAFE_DOCKER_BIN;
+  process.env.SHIPSAFE_DOCKER_BIN = join(root, 'no-such-docker');
+  try {
+    assert.match(hook('docker push scan/clean:1', proj).permissionDecisionReason, /Local image scan skipped: docker is not installed here/);
+  } finally {
+    process.env.SHIPSAFE_DOCKER_BIN = real;
+  }
+});
+
+test('.local/ is a sensitive path only inside images', () => {
+  const tgz = pack('local-dir-npm', { 'dist/index.js': 'a()\n', '.local/notes.md': 'x\n' }, { files: ['dist', '.local'] });
+  assert.equal(check(tgz).code, 0);
 });
 
 test('docker save piped to ssh asks only with askOnDockerPush', () => {

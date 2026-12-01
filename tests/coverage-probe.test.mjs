@@ -109,6 +109,11 @@ const shipCfg = write(join(root, 'ship-cfg'), {
   'scripts/go-ship.sh': '#!/bin/sh\necho hi\n',
 });
 const empty = write(join(root, 'empty'), { 'README.md': 'nothing here\n' });
+const prebuiltLeak = write(join(root, 'prebuilt-leak'), {
+  'package.json': JSON.stringify({ name: 'prebuilt', version: '1.0.0' }),
+  '.vercel/output/static/index.html': '<html></html>\n',
+  '.vercel/output/static/app.js.map': '{"version":3}',
+});
 // Shell scripts: two named for a deploy, one run with a deploy verb, two that must stay silent.
 write(proj, {
   'scripts/deploy-frontend.sh': '#!/bin/sh\n# aws s3 sync is the deploy\nset -e\naws s3 sync dist s3://probe-bucket/site\n',
@@ -309,11 +314,13 @@ const rows = [
   [MISS, 'vercel build', proj],
   [MISS, 'vercel env ls', proj],
   [MISS, 'vercel deploy --prebuilt', plain],
+  [SEEN, 'vercel deploy --prebuilt --prod', prebuiltLeak, /source-map/],
   [MISS, 'fly logs', proj],
   [MISS, 'fly status', proj],
   [MISS, 'railway logs', proj],
   [MISS, 'railway run npm start', proj],
   [MISS, 'gcloud run deploy svc --image gcr.io/p/svc', proj],
+  [MISS, 'gcloud run deploy svc --image=us-docker.pkg.dev/p/r/svc:1 --region us-central1', proj],
   [MISS, 'gcloud run services list', proj],
   [MISS, 'gcloud app logs tail', proj],
   [MISS, 'sam build', proj],

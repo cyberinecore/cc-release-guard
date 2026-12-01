@@ -2,6 +2,17 @@
 
 All notable changes to shipsafe. Versions follow `version` in `.claude-plugin/plugin.json`, which always equals `cli/package.json` and `VERSION` in `cli/shipsafe.mjs`.
 
+## [0.3.0] - 2026-12-01
+
+- `gh release create|upload` asks for installers and disk images (`.dmg`, `.pkg`, `.exe`, `.msi`, `.deb`, `.rpm`, `.AppImage`, `.apk`, `.ipa`, ...) instead of passing them unscanned, because shipsafe cannot open them.
+- `gh workflow run <file|name>` asks when the local workflow it starts has a publish step (`npm publish`, `docker push`, `twine upload`, `gh release create`, ...) or is named for a release, publish, deploy or ship; with `-R` only the name is judged.
+- `xcrun notarytool submit` (and bare `notarytool submit`) gates the `.zip` it uploads as a new `macapp` kind: the `X.app/` root is stripped, AppleDouble entries are ignored, nested `app.asar` is expanded, `.dSYM` is a `native-debug-info` finding, and relative symlinks that stay inside the bundle pass. `.dmg` and `.pkg` submissions ask.
+- `shipSteps` in `.claude/shipsafe.json` lists project wrapper commands that always ask; a listed step whose text matches no hook filter needs a project-level hook entry (README shows one).
+- `docker|podman load` over `ssh` asks like a push when `askOnDockerPush` is on; `docker save -o` stays silent.
+- With `askOnDockerPush` on, `docker|podman push <image>` of a local image runs `docker save` and scans every layer first (up to 1 GiB), so the ask names leaked files such as `.env` or `.local/`; a skipped scan says why.
+- `.local/` inside a container image is a `sensitive-file` finding, except tool directories (`.local/bin`, `lib`, `share`, `state`, `cache`).
+- CI validates the plugin with Claude Code 2.1.333.
+
 ## [0.2.0] - 2026-10-12
 
 - The hook looks inside script wrappers: `npm|pnpm|yarn|bun run <script>` (with `pre`/`post` scripts and the `prepublishOnly`...`postpublish` chain of a working-tree publish) and `make <target>` (with `-C`, `-f`, `$(VAR)` and one `$(MAKE)` level); the ask is prefixed `via npm run <script>` or `via make <target>`. One nested level is followed. The new `if` filters match only scripts and targets named with `release`, `publish`, `deploy` or `ship`, so `npm run build` never spawns the hook.

@@ -69,7 +69,7 @@ The plugin needs Claude Code 2.1.139 or later, the first version with exec-form 
 
 ## Use in CI
 
-Add the CLI to the project's `devDependencies` from a release tag (`npm install --save-dev github:cyberinecore/cc-release-guard#v0.2.0`), so the lockfile pins the commit and `npm ci` installs exactly the reviewed code, then gate the packed file:
+Add the CLI to the project's `devDependencies` from a release tag (`npm install --save-dev github:cyberinecore/cc-release-guard#v0.3.0`), so the lockfile pins the commit and `npm ci` installs exactly the reviewed code, then gate the packed file:
 
 ```sh
 npm ci

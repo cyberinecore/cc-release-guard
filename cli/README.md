@@ -11,7 +11,7 @@ shipsafe prevents accidental leaks. It does not make JavaScript unreversable: lo
 Add it to `devDependencies` from a release tag of https://github.com/cyberinecore/cc-release-guard, so the lockfile pins the commit and `npm ci` installs exactly the reviewed code. The same CLI is on npm as `@cyberinecore/shipsafe` (`npm install --save-dev --save-exact @cyberinecore/shipsafe`).
 
 ```sh
-npm install --save-dev github:cyberinecore/cc-release-guard#v0.2.0
+npm install --save-dev github:cyberinecore/cc-release-guard#v0.3.0
 ```
 
 ## Use

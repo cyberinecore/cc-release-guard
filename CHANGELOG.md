@@ -2,6 +2,10 @@
 
 All notable changes to shipsafe. Versions follow `version` in `.claude-plugin/plugin.json`, which always equals `cli/package.json` and `VERSION` in `cli/shipsafe.mjs`.
 
+## [0.3.1] - 2026-12-02
+
+- Fixes from a logic review of the 0.3.0 gates: `gh release` asset labels containing `/` and unresolved brace or bracket globs now ask; `gh workflow run` handles `--json`, `-R` before `run`, `--ref`, and picks a workflow by file name or by its top-level `name:` correctly, without asking for dry runs or echoed commands; `notarytool submit` reads packed short options and ignores `xcrun --find`; an app zip wins over a VSIX marker, AppleDouble files are dropped only when they really are AppleDouble, and symlink chains that leave the bundle are reported; `shipSteps` entries hold one command each and a path entry does not match a command found on `PATH`; `env -C`, `npm --prefix`, `make -C<dir>` and inline make recipes use the right directory; `ssh ... docker load` is detected per remote command; the image scan is skipped with a reason for `--context`/`--host` and `--all-tags` pushes, unreadable temp dirs, oversized saves and zstd layers.
+
 ## [0.3.0] - 2026-12-01
 
 - `gh release create|upload` asks for installers and disk images (`.dmg`, `.pkg`, `.exe`, `.msi`, `.deb`, `.rpm`, `.AppImage`, `.apk`, `.ipa`, ...) instead of passing them unscanned, because shipsafe cannot open them.

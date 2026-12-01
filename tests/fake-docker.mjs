@@ -1,32 +1,28 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 
-function tarEntry(name, body = '') {
-  const data = Buffer.from(body);
-  const h = Buffer.alloc(512);
-  h.write(name, 0, 100);
-  h.write('0000644\0', 100);
-  h.write('0000000\0', 108);
-  h.write('0000000\0', 116);
-  h.write(data.length.toString(8).padStart(11, '0') + '\0', 124);
-  h.write('00000000000\0', 136);
-  h.write('        ', 148);
-  h.write('0', 156);
-  h.write('ustar\0' + '00', 257);
-  let sum = 0;
-  for (const b of h) sum += b;
-  h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
-  return Buffer.concat([h, data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
+function tarOf(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'fake-docker-'));
+  for (const [path, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), body);
+  }
+  const out = `${dir}.tar`;
+  execFileSync('tar', ['-cf', out, '-C', dir, ...Object.keys(files)], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+  const buf = readFileSync(out);
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(out, { force: true });
+  return buf;
 }
 
-const tar = (entries) => Buffer.concat([...entries.map(([n, b]) => tarEntry(n, b)), Buffer.alloc(1024)]);
-
 export function imageArchive(files, env = []) {
-  return tar([
-    ['manifest.json', JSON.stringify([{ Config: 'config.json', Layers: ['layer1/layer.tar'] }])],
-    ['config.json', JSON.stringify({ config: { Env: env }, history: [{ created_by: 'COPY app /app' }] })],
-    ['layer1/layer.tar', tar(Object.entries(files))],
-  ]);
+  return tarOf({
+    'manifest.json': JSON.stringify([{ Config: 'config.json', Layers: ['layer1/layer.tar'] }]),
+    'config.json': JSON.stringify({ config: { Env: env }, history: [{ created_by: 'COPY app /app' }] }),
+    'layer1/layer.tar': tarOf(files),
+  });
 }
 
 const SCRIPT = `#!/bin/sh

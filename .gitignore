@@ -114,3 +114,6 @@ CLAUDE.local.md
 .env
 .env.*
 !.env.example
+
+# ContextQ binding is personal: this repo is public and ships as a plugin
+.contextq/

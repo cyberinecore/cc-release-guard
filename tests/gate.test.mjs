@@ -1350,3 +1350,24 @@ test('verify compares wheels with PyPI and crates with the crates.io index', asy
     server.close();
   }
 });
+
+test('a real zip whose local header name was edited afterwards is an archive-integrity finding', () => {
+  const dir = join(root, 'renamed-src');
+  mkdirSync(join(dir, 'lib'), { recursive: true });
+  writeFileSync(join(dir, 'app.js'), 'a()\n');
+  writeFileSync(join(dir, 'lib/b.js'), 'b()\n');
+  const zip = join(root, 'renamed.zip');
+  execFileSync('zip', ['-qr', zip, '.'], { cwd: dir });
+  assert.equal(check(zip).code, 0);
+  const original = readFileSync(zip);
+  for (const [from, to] of [['app.js', '.env.x'], ['lib/', 'evil']]) {
+    const buf = Buffer.from(original);
+    const at = buf.indexOf(from, buf.indexOf(Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4]), Buffer.alloc(0)])));
+    buf.write(to, at);
+    writeFileSync(zip, buf);
+    const { code, report } = check(zip);
+    assert.equal(code, 1);
+    const hit = report.findings.find((f) => f.rule === 'archive-integrity');
+    assert.ok(hit.detail.includes(to), hit.detail);
+  }
+});

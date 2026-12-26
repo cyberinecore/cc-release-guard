@@ -11,6 +11,9 @@
   "repository": "https://github.com/cyberinecore/cc-release-guard",
   "privacyPolicyUrl": "https://github.com/cyberinecore/cc-release-guard/blob/main/PRIVACY.md",
   "license": "MIT",
+  "network": {
+    "hosts": ["registry.npmjs.org", "pypi.org", "index.crates.io"]
+  },
   "keywords": [
     "npm",
     "publish",

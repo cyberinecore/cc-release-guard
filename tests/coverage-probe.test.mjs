@@ -27,21 +27,31 @@ function write(dir, files) {
   return dir;
 }
 
-function hook(command, cwd) {
+function hook(command, cwd, tool = 'Bash') {
   const r = spawnSync('node', [CLI, 'hook'], {
-    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd, hook_event_name: 'PreToolUse' }),
+    input: JSON.stringify({ tool_name: tool, tool_input: { command }, cwd, hook_event_name: 'PreToolUse' }),
     encoding: 'utf8',
   });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
 }
 
-// Claude Code's `Bash(<glob>)` filter: `*` matches any text, the pattern spans the whole command.
-function filterMatches(command) {
+// Claude Code's tool(<glob>) filter: the pattern is tried on each subcommand (hooks docs, 2026-12-26), so a filter that spans a pipe never matches. Quoted text stays in one subcommand.
+function subcommands(command) {
+  const parts = [''];
+  for (const [piece] of command.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|&&|\|\||[;|\n]|[^"';|&\n]+|./gs)) {
+    if (/^(?:&&|\|\||[;|\n])$/.test(piece)) parts.push('');
+    else parts[parts.length - 1] += piece;
+  }
+  return parts.map((p) => p.trim().replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, '')).filter(Boolean);
+}
+
+function filterMatches(command, tool = 'Bash') {
   return FILTERS.some((f) => {
-    const glob = /^Bash\((.*)\)$/s.exec(f)[1];
-    const re = new RegExp(`^${glob.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's');
-    return re.test(command);
+    const glob = new RegExp(`^${tool}\\((.*)\\)$`, 's').exec(f)?.[1];
+    if (glob === undefined) return false;
+    const re = new RegExp(`^${glob.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, tool === 'PowerShell' ? 'si' : 's');
+    return subcommands(command).some((part) => re.test(part));
   });
 }
 
@@ -112,6 +122,17 @@ const jsrClean = write(join(root, 'jsr-clean'), {
 const shipCfg = write(join(root, 'ship-cfg'), {
   '.claude/shipsafe.json': JSON.stringify({ shipSteps: ['bun ctq-release.ts publish', 'scripts/go-ship.sh', 'just ship'], askOnDockerPush: true }),
   'scripts/go-ship.sh': '#!/bin/sh\necho hi\n',
+});
+write(proj, {
+  'scripts/publish.sh': '#!/bin/sh\nnpm publish\n',
+  'scripts/publish.ps1': '# npm publish later\nif ($env:CI) { npm publish }\n',
+  'prereq.mk': 'ship: upload\n\techo done\nupload:\n\taws s3 sync dist s3://probe-bucket/site\nall: build | upload\nloop: loop\n\techo x\nbuild:\n\ttsc\n',
+  'sub/package.json': '{}',
+  'out/pkg.tgz': 'x',
+});
+const deployMerge = write(join(root, 'deploy-merge'), {
+  '.git/HEAD': 'ref: refs/heads/main\n',
+  '.claude/shipsafe.json': JSON.stringify({ askOnBranchPush: ['main'] }),
 });
 const empty = write(join(root, 'empty'), { 'README.md': 'nothing here\n' });
 const prebuiltLeak = write(join(root, 'prebuilt-leak'), {
@@ -432,6 +453,60 @@ const rows = [
   [SEEN, 'podman push probe/clean:1', shipCfg, /local image scan passed/],
   [SEEN, 'docker image push probe/absent:1', shipCfg, /Local image scan skipped: probe\/absent:1 is not a local image/],
   [MISS, 'docker push probe/leaky:1', empty],
+  // 13. shell structure around a publish
+  ...['if true; then npm publish; fi', 'if npm publish; then echo ok; fi', 'for d in a b; do npm publish; done', 'while true; do npm publish; done', '{ npm publish; }', '! npm publish',
+    'pub() { npm publish; }; pub', 'function pub { npm publish; }', '(npm publish)', 'echo "$(npm publish)"', 'V="$(npm publish 2>&1)"', 'echo "`npm publish`"', '# don\'t stop\nnpm publish',
+    'nice -n 5 npm publish', 'timeout -s KILL 60 npm publish', 'timeout -k 5 60 npm publish', 'stdbuf -oL npm publish', 'stdbuf -o L npm publish', 'caffeinate -i npm publish', 'script -q /dev/null npm publish',
+    'script -qc "npm publish" /dev/null', 'command npm publish', 'time -p npm publish', 'npm publish > out.log 2>&1', 'npm publish 2>&1 | tee log', 'echo $((1 << 3)); npm publish'].map((c) => [SEEN, c, proj, /without a tarball/]),
+  [SEEN, 'if true; then vercel --prod; fi', proj, /vercel/],
+  [SEEN, 'rsync -a dist/ web@host:/srv 2>&1', proj, /source-map/],
+  [MISS, 'command -v vercel', proj],
+  [MISS, 'git commit -m "$(cat <<\'EOF\'\nfix: don\'t run npm publish (yet)\n\nnpm publish\nEOF\n)"', proj],
+  [MISS, 'cat > RELEASE.md <<EOF\nnpm publish\nEOF', proj],
+  [SEEN, 'cat > NOTES.md <<EOF\nhi\nEOF\nnpm publish', proj, /without a tarball/],
+  [MISS, 'echo hi # npm publish', proj],
+  [SEEN, '(cd dist) && ./scripts/publish.sh', proj, /via \.\/scripts\/publish\.sh/],
+  [SEEN, 'cd dist && ../scripts/publish.sh', proj, /via/],
+  [MISS, '(cd sub && ls) && npm publish --dry-run', proj],
+  // 14. publish text fed to a shell
+  ...['source scripts/publish.sh', '. scripts/publish.sh', 'bash < scripts/publish.sh', 'cat scripts/publish.sh | bash', 'echo "npm publish" | sh', 'printf "npm publish\\n" | sh', 'fish -c "npm publish"',
+    'bash <<EOF\nnpm publish\nEOF', 'cat <<EOF | bash\nnpm publish\nEOF', 'bash <<< "npm publish"', 'echo "npm publish" | bash -s', 'cat > /tmp/publish-x.sh <<EOF\nnpm publish\nEOF\nbash /tmp/publish-x.sh'].map((c) => [SEEN, c, proj, /without a tarball/]),
+  [MISS, 'echo "npm publish" | tee notes.txt', proj],
+  [MISS, 'cat scripts/publish.sh', proj],
+  [MISS, 'cat scripts/publish.sh | grep npm', proj],
+  // 15. npm abbreviations and tarball paths npm reads as a repository
+  [SEEN, 'npm pub', proj, /without a tarball/],
+  [SEEN, 'npm publi', proj, /without a tarball/],
+  [SEEN, 'npm --tag next publ', proj, /without a tarball/],
+  [MISS, 'npm run pub-docs', proj],
+  [MISS, 'npm view pub', proj],
+  [SEEN, 'npm publish out/pkg.tgz', proj, /GitHub repository out\/pkg\.tgz[\s\S]*\.\/out\/pkg\.tgz/],
+  [SEEN, 'npm stage approve abc', proj, /makes a staged version public/],
+  [MISS, 'npm stage list', proj],
+  // 16. text handed to another executor
+  [SEEN, 'node -e "require(\'child_process\').execSync(\'npm publish\')"', proj, /code passed to node/],
+  [SEEN, 'python3 -c "import subprocess; subprocess.run([\'npm\', \'publish\'])"', proj, /code passed to python3/],
+  [MISS, 'node -e "console.log(\'npm publish\')"', proj],
+  [SEEN, 'ssh build "cd /srv/app && npm publish"', proj, /runs through ssh/],
+  [SEEN, 'docker run --rm -v .:/app node:24 npm publish', proj, /runs through docker run/],
+  [MISS, 'ssh build "npm publish --dry-run"', proj],
+  [MISS, 'ssh web "vercel --prod"', proj],
+  [MISS, 'ssh web uptime # publish', proj],
+  [SEEN, 'tmux send-keys -t w "npm publish" Enter', proj, /without a tarball/],
+  [SEEN, 'parallel npm publish ::: a.tgz b.tgz', proj, /xargs or find/],
+  // 17. make prerequisites
+  [SEEN, 'make -f prereq.mk ship', proj, /via make ship > upload: /],
+  [MISS, 'make -f prereq.mk build', proj],
+  [MISS, 'make -f prereq.mk loop # ship', proj],
+  // 18. docker load over ssh from a file, and merges through the API
+  [SEEN, 'ssh prod docker load < image.tar', shipCfg, /docker save/],
+  [SEEN, 'gh api -X PUT repos/o/r/pulls/7/merge', deployMerge, /merges on the server/],
+  [SEEN, 'gh api graphql -f query="mutation { mergePullRequest(input: {}) { clientMutationId } }"', deployMerge, /merges on the server/],
+  [MISS, 'gh api repos/o/r/pulls/7/merge', deployMerge],
+  [MISS, 'gh api -X PUT repos/o/r/pulls/7/merge', proj],
+  // 19. PowerShell scripts started from Bash
+  [SEEN, 'pwsh -File scripts/publish.ps1', proj, /via scripts\/publish\.ps1/],
+  [SEEN, 'pwsh -NoProfile -Command "npm publish"', proj, /without a tarball/],
   // must stay silent
   [MISS, 'echo "npm publish"', proj],
   [MISS, 'grep publish README.md', proj],
@@ -455,3 +530,49 @@ for (const [expect, command, cwd, reason] of rows) {
     assert.ok(filterMatches(command), `no hooks.json if-filter matches: ${command}`);
   });
 }
+
+const pwshRows = [
+  ...['npm publish', 'npm.cmd publish', '& npm publish', '& "C:\\Program Files\\nodejs\\npm.cmd" publish', 'if ($LASTEXITCODE -eq 0) { npm publish }', 'foreach ($d in ls) { npm publish }', '$out = npm publish',
+    '$env:NPM_CONFIG_TAG = "next"; npm publish', 'npm `\n  publish', 'npm publish 2>&1 | Tee-Object log.txt', 'npm publish *> log.txt', 'Invoke-Expression "npm publish"', 'iex \'npm publish\'', 'Start-Process npm -ArgumentList "publish" -Wait',
+    'cmd /c "npm publish"', 'powershell -Command "npm publish"', 'npm pub', 'bash -c "npm publish"', '.\\scripts\\publish.ps1', '& .\\scripts\\publish.ps1', '. ./scripts/publish.ps1', 'pwsh -File .\\scripts\\publish.ps1',
+    'npm run release'].map((c) => [SEEN, c, proj, /without a tarball/]),
+  [SEEN, 'vercel --prod', proj, /vercel/],
+  [SEEN, 'Set-Location out; npm publish .\\pkg.tgz', proj, /could not check .*out\/pkg\.tgz/],
+  [SEEN, 'npm publish .\\out\\pkg.tgz', proj, /could not check .*out\/pkg\.tgz/],
+  [SEEN, 'wrangler pages deploy .\\dist', proj, /source-map/],
+  [MISS, 'Write-Host "npm publish"', proj],
+  [MISS, 'npm publish --dry-run', proj],
+  [MISS, 'git commit -m @\'\nnpm publish\n\'@', proj],
+  [MISS, '# npm publish', proj],
+  [MISS, 'Get-Content README.md | Select-String publish', proj],
+];
+
+for (const [expect, command, cwd, reason] of pwshRows) {
+  test(`PowerShell ${expect} ${command}`, () => {
+    const out = hook(command, cwd, 'PowerShell');
+    if (expect === MISS) return assert.equal(out, null, out?.permissionDecisionReason);
+    assert.equal(out?.permissionDecision, 'ask', 'the hook stayed silent');
+    assert.match(out.permissionDecisionReason, reason);
+    assert.ok(filterMatches(command.replace(/`\n/g, ''), 'PowerShell'), `no hooks.json if-filter matches: ${command}`);
+  });
+}
+
+test('gh workflow run also judges the file last fetched from the remote default branch', () => {
+  const quiet = 'name: CI\non: workflow_dispatch\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n';
+  const repo = gitRepo('remote-differs', { '.github/workflows/ci.yml': quiet.replace('npm test', 'npm publish') });
+  git(repo, 'remote', 'set-head', 'origin', 'main');
+  assert.match(hook('gh workflow run ci.yml', repo).permissionDecisionReason, /npm publish/);
+  write(repo, { '.github/workflows/ci.yml': quiet });
+  assert.match(hook('gh workflow run ci.yml', repo).permissionDecisionReason, /as last fetched from origin/);
+  assert.match(hook('gh workflow run CI', repo).permissionDecisionReason, /as last fetched from origin/);
+  git(repo, 'remote', 'set-head', 'origin', '-d');
+  assert.equal(hook('gh workflow run ci.yml', repo), null);
+});
+
+test('a command the hook cannot read to the end asks, and keeps the reasons it already has', () => {
+  const deep = 'npx '.repeat(10);
+  for (const c of ['npm publish', 'vercel --prod', 'wrangler deploy']) assert.match(hook(deep + c, proj).permissionDecisionReason, /could not read all of this command/);
+  assert.match(hook(`npm publish; ${deep}vercel --prod`, proj).permissionDecisionReason, /without a tarball[\s\S]*could not read all/);
+  assert.equal(hook(deep + 'eslint .', proj), null);
+  assert.equal(hook(['npm', 'publish'], proj).permissionDecision, 'ask');
+});

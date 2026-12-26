@@ -36,15 +36,18 @@ test('every hook runs node on the CLI inside the plugin, exec form, with a timeo
   assert.deepEqual(Object.keys(h.hooks), ['PreToolUse']);
   assert.ok(existsSync(join(root, 'cli/shipsafe.mjs')));
   const cmds = h.hooks.PreToolUse.flatMap((e) => {
-    assert.equal(e.matcher, 'Bash');
+    assert.ok(e.hooks.every((x) => x.if.startsWith(`${e.matcher}(`)), e.matcher);
     return e.hooks;
   });
-  assert.ok(cmds.length > 0);
+  assert.deepEqual(h.hooks.PreToolUse.map((e) => e.matcher), ['Bash', 'PowerShell']);
+  const [bash, pwsh] = h.hooks.PreToolUse.map((e) => e.hooks.map((x) => x.if.replace(/^\w+/, '')));
+  assert.deepEqual(pwsh, bash, 'both shells are gated by the same filters');
   for (const cmd of cmds) {
     assert.equal(cmd.type, 'command');
     assert.equal(cmd.command, 'node');
     assert.deepEqual(cmd.args, HOOK_ARGS);
-    assert.match(cmd.if, /^Bash\(.+\)$/);
+    assert.match(cmd.if, /^(?:Bash|PowerShell)\(.+\)$/);
+    assert.equal(cmd.onFailure, 'continue', 'the hook never blocks, also when it times out in Code Mode');
     assert.ok(Number.isInteger(cmd.timeout) && cmd.timeout > 0);
   }
 });

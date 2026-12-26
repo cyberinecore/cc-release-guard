@@ -15,7 +15,17 @@ const DEFAULT_GROWTH_FACTOR = 2;
 const NESTED_ARCHIVE = /\.(asar|zip|tgz|tar|tar\.gz|gz|jar|war|vsix|whl|7z|rar|xz|bz2|zst)$/i;
 const MAX_UNPACKED_BYTES = 1024 * 1024 * 1024;
 const MANAGERS = new Set(['npm', 'pnpm', 'bun', 'yarn']);
-const WRAPPERS = new Set(['time', 'nice', 'nohup', 'command', 'builtin', 'noglob', 'exec', 'sudo']);
+const WRAPPERS = new Set(['time', 'nice', 'nohup', 'command', 'builtin', 'noglob', 'exec', 'sudo', 'stdbuf', 'caffeinate', 'setsid', 'ionice', 'unbuffer']);
+const WRAPPER_VALUE_OPTS = {
+  time: new Set(['-f', '--format', '-o', '--output']),
+  nice: new Set(['-n', '--adjustment']),
+  exec: new Set(['-a']),
+  stdbuf: new Set(['-i', '--input', '-o', '--output', '-e', '--error']),
+  caffeinate: new Set(['-t', '-w']),
+  ionice: new Set(['-c', '--class', '-n', '--classdata', '-p', '--pid']),
+};
+const TIMEOUT_VALUE_OPTS = new Set(['-s', '--signal', '-k', '--kill-after']);
+const SHELL_KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{', '}', 'coproc']);
 const VALUE_OPTS = new Set([
   '-w', '--workspace', '--prefix', '-C', '--dir', '--filter', '-F', '--cwd', '--otp', '--tag',
   '--registry', '--userconfig', '--access', '--config', '--cache', '--auth-type', '--loglevel',
@@ -47,7 +57,7 @@ const RULES = {
   'native-debug-info': 'native debug symbols (.pdb, .dSYM) that map binaries back to source',
   'wheel-record': 'wheel RECORD does not match the files it ships',
   'vcs-dir': 'VCS, virtualenv, cache or node_modules directory swept into the package',
-  'archive-integrity': 'link, device or duplicate entry the scan cannot vouch for',
+  'archive-integrity': 'link, device, duplicate or misnamed entry the scan cannot vouch for',
   'data-file': 'database file or data dump (sqlite, .db, .dump, a .sql file holding rows)',
 };
 const RULE_NAMES = Object.keys(RULES).join(', ');
@@ -538,12 +548,15 @@ function readZip(buf) {
     const commentLen = buf.readUInt16LE(off + 32);
     const mode = buf.readUInt32LE(off + 38) >>> 16;
     const local = buf.readUInt32LE(off + 42);
-    const path = buf.subarray(off + 46, off + 46 + nameLen).toString('utf8');
+    const nameAt = off + 46;
+    const path = buf.subarray(nameAt, nameAt + nameLen).toString('utf8');
     off += 46 + nameLen + extraLen + commentLen;
     checkEntryPath(path);
     if (flags & 1) throw new GuardError(`encrypted zip entry ${path} cannot be scanned`);
-    if (path.endsWith('/')) { entries.push({ path, type: '5', size: 0, data: Buffer.alloc(0), linkname: '' }); continue; }
     if (local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) throw new GuardError(`malformed zip local header for ${path}`);
+    const localName = buf.subarray(local + 30, local + 30 + buf.readUInt16LE(local + 26));
+    const renamed = localName.equals(buf.subarray(nameAt, nameAt + nameLen)) ? undefined : localName.toString('utf8');
+    if (path.endsWith('/')) { entries.push({ path, type: '5', size: 0, data: Buffer.alloc(0), linkname: '', renamed }); continue; }
     const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
     if (start + compSize > buf.length) throw new GuardError(`the zip archive is truncated (${path})`);
     total += size;
@@ -560,7 +573,7 @@ function readZip(buf) {
     } else throw new GuardError(`zip entry ${path} uses unsupported compression method ${method}`);
     if (data.length !== size) throw new GuardError(`zip entry ${path} inflates to ${data.length} bytes, header says ${size}`);
     const link = (mode & 0o170000) === 0o120000;
-    entries.push({ path, type: link ? '2' : '0', size, data: link ? Buffer.alloc(0) : data, linkname: link ? data.toString('utf8') : '' });
+    entries.push({ path, type: link ? '2' : '0', size, data: link ? Buffer.alloc(0) : data, linkname: link ? data.toString('utf8') : '', renamed });
   }
   return entries;
 }
@@ -741,13 +754,13 @@ function openTarball(file) {
       if (appEntries.some((e) => e.path.startsWith(prefix) && paths.has(e.path.slice(prefix.length)))) stripRoot = undefined;
     }
     const entries = expandNestedAsar(macapp
-      ? appEntries.filter((e) => !isAppleDouble(e) && !(e.type === '5' && e.path === stripRoot)).map((e) => ({
+      ? appEntries.filter((e) => e.renamed !== undefined || (!isAppleDouble(e) && !(e.type === '5' && e.path === stripRoot))).map((e) => ({
         ...e,
         rel: stripRoot && e.path.startsWith(`${stripRoot}/`) ? e.path.slice(stripRoot.length + 1) : e.path,
         bundleRoot: appPrefix(e.path) ?? (bareApp ? '' : undefined),
       }))
       : vsix
-        ? all.filter((e) => e.path.startsWith('extension/')).map((e) => ({ ...e, rel: e.path.slice(10) })).filter((e) => e.rel)
+        ? all.filter((e) => e.path.startsWith('extension/') || e.renamed !== undefined).map((e) => ({ ...e, rel: e.path.startsWith('extension/') ? e.path.slice(10) : e.path })).filter((e) => e.rel)
         : all.map((e) => ({ ...e, rel: e.path.replace(/\/$/, '') })), notes);
     const files = entries.filter((e) => e.type === '0').map((e) => ({ path: e.rel, size: e.size, data: e.data }));
     const nupkg = [...names].some((n) => !n.includes('/') && n.endsWith('.nuspec'));
@@ -1027,6 +1040,7 @@ export function checkTarball(file, label, { asset = false } = {}) {
   }
   for (const e of entries) {
     const path = e.rel;
+    if (e.renamed !== undefined) note(path, `the zip names this entry ${JSON.stringify(e.renamed)} in its local header; an unzip tool may write it under that name`);
     if (e.type === '2' && e.bundleRoot !== undefined && linkStaysInBundle(e, bundleLinks)) continue;
     if (e.type === '1' || e.type === '2') note(path, `${e.type === '2' ? 'symlink' : 'hardlink'} to ${e.linkname}; the gate cannot scan what it points at`);
     else if (e.type === '3' || e.type === '4' || e.type === '6') note(path, 'device or fifo entry');
@@ -1459,43 +1473,207 @@ function formatReport(r) {
   return lines.join('\n');
 }
 
-function tokenize(command, shellComments = false) {
-  const segments = [[]];
+function tokenize(command) {
+  const scopes = { next: 1 };
+  return parseShell(command, 0, null, [0], scopes).segments;
+}
+
+function newSegment(scope, piped) {
+  return Object.assign([], { scope, piped, redirs: [], stdin: null });
+}
+
+function parseShell(src, from, stop, scope, scopes) {
+  const out = [];
+  let stack = [scope];
+  let seg = newSegment(scope, false);
   let cur = null;
-  const push = () => { if (cur !== null) { segments[segments.length - 1].push(cur); cur = null; } };
-  const split = () => { push(); if (segments[segments.length - 1].length) segments.push([]); };
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i];
+  let quoted = false;
+  let redir = null;
+  let heredocs = [];
+  const add = (text) => { cur = (cur ?? '') + text; };
+  const push = () => {
+    if (cur === null) return;
+    if (redir === '<<') heredocs.push({ seg, delim: cur, stripTabs: false });
+    else if (redir === '<<-') heredocs.push({ seg, delim: cur, stripTabs: true });
+    else if (redir === '<<<') seg.stdin = { text: cur };
+    else if (redir === '<') seg.stdin = { file: cur };
+    else if (redir) seg.redirs.push({ op: redir, target: cur });
+    else seg.push(cur);
+    cur = null;
+    quoted = false;
+    redir = null;
+  };
+  const split = (piped = false) => {
+    push();
+    redir = null;
+    if (seg.length) out.push(seg);
+    seg = newSegment(stack[stack.length - 1], piped);
+  };
+  const substitution = (start, close) => {
+    const inner = parseShell(src, start, close, [...stack[stack.length - 1], scopes.next++], scopes);
+    out.push(...inner.segments);
+    return inner.end;
+  };
+  let i = from;
+  for (; i < src.length; i++) {
+    const c = src[i];
+    if (stop && c === stop && stack.length === 1) break;
     if (c === "'") {
-      const end = command.indexOf("'", i + 1);
-      cur = (cur ?? '') + command.slice(i + 1, end === -1 ? command.length : end);
-      i = end === -1 ? command.length : end;
+      const end = src.indexOf("'", i + 1);
+      add(src.slice(i + 1, end === -1 ? src.length : end));
+      quoted = true;
+      i = end === -1 ? src.length : end;
     } else if (c === '"') {
       let j = i + 1;
-      let s = '';
-      while (j < command.length && command[j] !== '"') {
-        if (command[j] === '\\' && j + 1 < command.length) { s += command[j + 1]; j += 2; } else { s += command[j]; j++; }
+      add('');
+      quoted = true;
+      while (j < src.length && src[j] !== '"') {
+        if (src[j] === '\\' && j + 1 < src.length) {
+          if (src[j + 1] !== '\n') add('$`"\\'.includes(src[j + 1]) ? src[j + 1] : src.slice(j, j + 2));
+          j += 2;
+        } else if ((src[j] === '$' && src[j + 1] === '(' && src[j + 2] !== '(') || src[j] === '`') {
+          const tick = src[j] === '`';
+          const end = substitution(j + (tick ? 1 : 2), tick ? '`' : ')');
+          add(src.slice(j, end + 1));
+          j = end + 1;
+        } else add(src[j++]);
       }
-      cur = (cur ?? '') + s;
       i = j;
-    } else if (c === '\\' && i + 1 < command.length) {
-      if (command[i + 1] !== '\n') cur = (cur ?? '') + command[i + 1];
+    } else if (c === '\\' && i + 1 < src.length) {
+      if (src[i + 1] !== '\n') add(src[i + 1]);
       i++;
-    } else if (shellComments && c === '#' && cur === null) {
-      while (i + 1 < command.length && command[i + 1] !== '\n') i++;
-    } else if (c === '$' && command[i + 1] === '(') {
-      split();
-      i++;
-    } else if (';&|()\n`'.includes(c)) {
-      split();
-    } else if (c === ' ' || c === '\t') {
+    } else if (c === '#' && cur === null) {
+      while (i + 1 < src.length && src[i + 1] !== '\n') i++;
+    } else if (c === '$' && src[i + 1] === '(' && src[i + 2] === '(' && src.indexOf('))', i) !== -1) {
+      const end = src.indexOf('))', i) + 1;
+      add(src.slice(i, end + 1));
+      i = end;
+    } else if (c === '$' && src[i + 1] === '(') {
+      const end = substitution(i + 2, ')');
+      add(src.slice(i, end + 1));
+      i = end;
+    } else if (c === '`') {
+      const end = substitution(i + 1, '`');
+      add(src.slice(i, end + 1));
+      i = end;
+    } else if ((c === '<' || c === '>') && src[i + 1] !== '(') {
+      const fd = cur !== null && !quoted && /^\d+$/.test(cur);
+      if (fd) cur = null;
       push();
-    } else {
-      cur = (cur ?? '') + c;
-    }
+      const op = /^(<<<|<<-|<<|<>|<&|<|>>|>&|>\||>)/.exec(src.slice(i, i + 3))[1];
+      redir = op;
+      i += op.length - 1;
+      while (src[i + 1] === ' ' || src[i + 1] === '\t') i++;
+    } else if (c === '&' && src[i + 1] === '>') {
+      push();
+      redir = '&>';
+      i += src[i + 2] === '>' ? 2 : 1;
+      while (src[i + 1] === ' ' || src[i + 1] === '\t') i++;
+    } else if (c === '|') {
+      const or = src[i + 1] === '|';
+      split(!or);
+      if (or || src[i + 1] === '&') i++;
+    } else if (c === '(') {
+      split(seg.piped && !seg.length);
+      stack.push([...stack[stack.length - 1], scopes.next++]);
+      seg.scope = stack[stack.length - 1];
+    } else if (c === ')') {
+      push();
+      redir = null;
+      if (seg.length) out.push(seg);
+      if (stack.length > 1) stack.pop();
+      seg = newSegment(stack[stack.length - 1], false);
+    } else if (c === '\n') {
+      split();
+      const pending = heredocs;
+      heredocs = [];
+      for (const h of pending) {
+        const lines = src.slice(i + 1).split('\n');
+        const end = lines.findIndex((l) => (h.stripTabs ? l.replace(/^\t+/, '') : l) === h.delim);
+        if (end === -1) break;
+        h.seg.stdin = { text: lines.slice(0, end).join('\n') };
+        i += lines.slice(0, end + 1).join('\n').length + 1;
+      }
+    } else if (c === ';' || c === '&') {
+      split();
+    } else if (c === ' ' || c === '\t' || c === '\r') {
+      push();
+    } else add(c);
   }
-  push();
-  return segments.filter((s) => s.length);
+  split();
+  return { segments: out, end: Math.min(i, src.length) };
+}
+
+// DECISION: PowerShell commands get their own tokenizer, not the POSIX one, because a backslash there is a path separator and the backtick is the escape character.
+function tokenizePwsh(command) {
+  const out = [];
+  let seg = newSegment([0], false);
+  let cur = null;
+  const add = (text) => { cur = (cur ?? '') + text; };
+  const push = () => {
+    if (cur !== null) seg.push(/^(?:\.{1,2}|~|[A-Za-z]:)\\/.test(cur) ? cur.replace(/\\/g, '/') : cur);
+    cur = null;
+  };
+  const split = (piped = false) => {
+    push();
+    if (seg.length) out.push(seg);
+    seg = newSegment([0], piped);
+  };
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    const here = cur === null && c === '@' ? /^@(['"])\r?\n([\s\S]*?)\r?\n\1@/.exec(command.slice(i)) : null;
+    if (here) {
+      add(here[2]);
+      i += here[0].length - 1;
+    } else if (c === "'" || c === '"') {
+      let j = i + 1;
+      add('');
+      for (; j < command.length; j++) {
+        if (command[j] === c && command[j + 1] === c) { add(c); j++; continue; }
+        if (command[j] === c) break;
+        if (c === '"' && command[j] === '`' && j + 1 < command.length) { add(command[++j]); continue; }
+        add(command[j]);
+      }
+      i = j;
+    } else if (c === '`' && i + 1 < command.length) {
+      i++;
+      if (command[i] === '\r' && command[i + 1] === '\n') i++;
+      if (command[i] !== '\n') add(command[i]);
+    } else if (c === '<' && command[i + 1] === '#') {
+      const end = command.indexOf('#>', i);
+      i = end === -1 ? command.length : end + 1;
+    } else if (c === '#' && cur === null) {
+      while (i + 1 < command.length && command[i + 1] !== '\n') i++;
+    } else if (c === '$' && command[i + 1] === '{') {
+      const end = command.indexOf('}', i);
+      add(command.slice(i, end === -1 ? command.length : end + 1));
+      i = end === -1 ? command.length : end;
+    } else if (c === '>' || (c === '*' && command[i + 1] === '>')) {
+      const m = /^\*?>{1,2}(?:&\d|\s*(?:"[^"]*"|'[^']*'|[^\s;|&(){}]+))?/.exec(command.slice(i));
+      if (/^\d$/.test(cur ?? '')) cur = null;
+      push();
+      i += m[0].length - 1;
+    } else if (c === '|') {
+      const or = command[i + 1] === '|';
+      split(!or);
+      if (or) i++;
+    } else if (';&(){}\n'.includes(c)) split();
+    else if (/\s/.test(c)) push();
+    else add(c);
+  }
+  split();
+  return out.map((s) => {
+    const t = /^\$[\w:]+$/.test(s[0]) && s[1] === '=' ? s.slice(2) : s.slice();
+    if (t[0] === '.' && t.length > 1) t.splice(0, 1, 'source');
+    else if (t.length) t[0] = t[0].replace(/\\/g, '/').replace(/[^/]+$/, (name) => name.toLowerCase());
+    return Object.assign(t, { scope: s.scope, piped: s.piped, redirs: s.redirs, stdin: s.stdin });
+  }).filter((s) => s.length);
+}
+
+function stripKeywords(seg) {
+  let k = 0;
+  while (k < seg.length && (SHELL_KEYWORDS.has(seg[k]) || (seg[k] === 'function' && seg.length > k + 1))) k += seg[k] === 'function' ? 2 : 1;
+  return k ? Object.assign(seg.slice(k), { scope: seg.scope, piped: seg.piped, redirs: seg.redirs, stdin: seg.stdin }) : seg;
 }
 
 function unwrap(tokens, chdir) {
@@ -1515,10 +1693,16 @@ function unwrap(tokens, chdir) {
       }
     } else if (head === 'timeout') {
       t = t.slice(1);
-      while (t.length && t[0].startsWith('-')) t = t.slice(1);
+      while (t.length && t[0].startsWith('-')) t = t.slice(TIMEOUT_VALUE_OPTS.has(t[0]) ? 2 : 1);
       t = t.slice(1);
     } else if (WRAPPERS.has(head)) {
       t = t.slice(1);
+      if (head === 'command' && /^-[pvV]*[vV]/.test(t[0] ?? '')) return [];
+      while (head !== 'sudo' && t[0]?.startsWith('-')) {
+        const end = t[0] === '--';
+        t = t.slice(WRAPPER_VALUE_OPTS[head]?.has(t[0]) ? 2 : 1);
+        if (end) break;
+      }
       if (head === 'sudo') {
         while (t[0]?.startsWith('-')) {
           const flag = t[0];
@@ -1568,7 +1752,8 @@ function resolveTarball(arg, cwd) {
 
 const RUNNERS = new Set(['npx', 'bunx', 'pnpx', 'corepack', 'uvx']);
 const RUNNER_SUBCOMMANDS = new Set(['exec', 'x', 'dlx']);
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish']);
+const PWSH_CD = new Set(['cd', 'chdir', 'sl', 'set-location', 'pushd', 'push-location']);
 const RUNNER_VALUE_OPTS = new Set(['-p', '--package', '--shell-mode', '--from', '--with', '--python', '--spec', '--index', '--project', '--directory']);
 const XARGS_VALUE_OPTS = new Set(['-I', '-J', '-L', '-n', '-P', '-s', '-E', '-d', '-a', '-R', '-S']);
 const MAX_NESTING = 8;
@@ -1963,15 +2148,19 @@ function findImagePush(prog, args) {
   return null;
 }
 
-function sshLoadsImage(args) {
+function sshCommand(args) {
   let i = 0;
   for (; i < args.length && args[i].startsWith('-'); i++) {
     if (args[i] === '--') { i++; break; }
     const [, switches, valueOpt, attached] = /^-([46AaCfGgKkMNnqsTtVvXxYy]*)([BbcDEeFIiJLlmOoPpQRSWw]?)(.*)$/s.exec(args[i]);
-    if (/[GNsV]/.test(switches) || /[OQW]/.test(valueOpt)) return false;
+    if (/[GNsV]/.test(switches) || /[OQW]/.test(valueOpt)) return '';
     if (valueOpt && !attached) i++;
   }
-  return tokenize(args.slice(i + 1).join(' ')).some((seg) => {
+  return args.slice(i + 1).join(' ');
+}
+
+function sshLoadsImage(args) {
+  return tokenize(sshCommand(args)).some((seg) => {
     const [head, ...rest] = unwrap(seg);
     if (!head || !['docker', 'podman'].includes(basename(head)) || rest.includes('--help') || rest.includes('-h')) return false;
     const [sub, next] = deployPositionals(rest, CONTAINER_GLOBAL_OPTS);
@@ -2155,10 +2344,10 @@ const MAX_SCRIPT_DEPTH = 2;
 const PUBLISH_LIFECYCLE = ['prepublishOnly', 'prepublish', 'prepack', 'postpack', 'publish', 'postpublish'];
 const MAKE_VALUE_OPTS = new Set(['-I', '--include-dir', '-o', '--old-file', '--assume-old', '-W', '--what-if', '--new-file', '--assume-new', '-E', '--eval', '-f', '--file', '--makefile', '-C', '--directory']);
 
-function scanScript(body, dir, ctx, label) {
+function scanScript(body, dir, ctx, label, pwsh = false) {
   if ((ctx.scriptDepth ?? 0) >= MAX_SCRIPT_DEPTH || typeof body !== 'string' || !body.trim()) return;
   const n = ctx.out.length;
-  scanCommand(body, dir, { ...ctx, depth: ctx.depth + 1, scriptDepth: (ctx.scriptDepth ?? 0) + 1 });
+  scanCommand(body, dir, { ...ctx, pwsh, depth: ctx.depth + 1, scriptDepth: (ctx.scriptDepth ?? 0) + 1 });
   for (let i = n; i < ctx.out.length; i++) ctx.out[i].via = ctx.out[i].via ? `${label} > ${ctx.out[i].via}` : label;
 }
 
@@ -2194,6 +2383,7 @@ function publishLifecycle(prog, dir, ctx) {
 function parseMakefile(text) {
   const vars = new Map();
   const targets = new Map();
+  const needs = new Map();
   let first = null;
   let current = null;
   for (const raw of text.replace(/\\\r?\n[ \t]*/g, ' ').split(/\r?\n/)) {
@@ -2215,7 +2405,10 @@ function parseMakefile(text) {
     const names = rule[1].trim().split(/\s+/).filter((n) => n && !n.startsWith('.') && !/[%$]/.test(n));
     current = names;
     if (!first && names.length) first = names[0];
-    for (const n of names) if (!targets.has(n)) targets.set(n, '');
+    for (const n of names) {
+      if (!targets.has(n)) targets.set(n, '');
+      needs.set(n, [...(needs.get(n) ?? []), prerequisites]);
+    }
     if (inline !== -1) for (const n of names) targets.set(n, `${targets.get(n)}${rule[2].slice(inline + 1).trimStart().replace(/^[@+-]+/, '')}\n`);
   }
   const expand = (str, depth) => str.replace(/\$[({]([A-Za-z_][\w.]*)[)}]/g, (m, name) => {
@@ -2224,7 +2417,8 @@ function parseMakefile(text) {
     return value === undefined ? `$${name}` : depth < 4 ? expand(value, depth + 1) : value;
   }).replace(/\$\$/g, '$');
   for (const [k, v] of targets) targets.set(k, expand(v, 0));
-  return { targets, first };
+  for (const [k, v] of needs) needs.set(k, expand(v.join(' '), 0).split(/[\s|]+/).filter(Boolean));
+  return { targets, needs, first };
 }
 
 function runMake(args, cwd, ctx) {
@@ -2253,10 +2447,15 @@ function runMake(args, cwd, ctx) {
     return;
   }
   const names = targets.length ? targets : parsed.first ? [parsed.first] : [];
+  const ran = new Set();
+  const run = (t, label) => {
+    if (ran.has(t)) return;
+    ran.add(t);
+    for (const line of (parsed.targets.get(t) ?? '').split('\n')) scanScript(line, dir, ctx, label);
+  };
   for (const t of names) {
-    const recipe = parsed.targets.get(t);
-    if (!recipe) continue;
-    for (const line of recipe.split('\n')) scanScript(line, dir, ctx, `make ${t}`);
+    for (const need of parsed.needs.get(t) ?? []) run(need, `make ${t} > ${need}`);
+    run(t, `make ${t}`);
   }
 }
 
@@ -2270,12 +2469,14 @@ function runShellScript(path, args, cwd, ctx, viaShell = true) {
   const name = basename(path);
   if (!SCRIPT_NAME.test(name) && !SCRIPT_VERBS.has(args.find((a) => !a.startsWith('-')) ?? '')) return false;
   const file = expandPath(path, cwd);
-  if (!existsSync(file) || !statSync(file).isFile() || statSync(file).size > MAX_SCRIPT_BYTES) return false;
-  const text = readFileSync(file, 'utf8');
+  const written = ctx.written.get(file);
+  if (written === undefined && (!existsSync(file) || !statSync(file).isFile() || statSync(file).size > MAX_SCRIPT_BYTES)) return false;
+  const text = written ?? readFileSync(file, 'utf8');
   if (text.includes('\0')) return false;
-  if (!viaShell && !/\.(sh|bash|zsh)$/.test(name) && !/^#!\s*\S*\/(env\s+)?(sh|bash|zsh|dash|ksh)\b/.test(text)) return false;
+  const pwsh = /\.ps1$/i.test(name);
+  if (!viaShell && !pwsh && !/\.(sh|bash|zsh)$/.test(name) && !/^#!\s*\S*\/(env\s+)?(sh|bash|zsh|dash|ksh)\b/.test(text)) return false;
   const body = text.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join('\n');
-  scanScript(body, cwd, ctx, `${path}${args.length ? ` ${args.join(' ')}` : ''}`);
+  scanScript(body, cwd, ctx, `${path}${args.length ? ` ${args.join(' ')}` : ''}`, pwsh);
   return true;
 }
 
@@ -2770,18 +2971,25 @@ function evaluateTagPush(p) {
   return `\`${p.command}\` pushes tag ${tags.join(', ')}; ${hits.join(', ')} runs on tag pushes and would release from that commit. Gate the artifact it publishes first, then push the tag. (askOnTagPush is on in ${opt.source})`;
 }
 
-function scanSegment(seg, cwd, ctx) {
+function scanSegment(raw, cwd, ctx) {
   if (ctx.depth > MAX_NESTING) throw new GuardError('the command nests shells or runners too deeply');
+  const seg = stripKeywords(raw);
   let execCwd = cwd;
   const t = unwrap(seg, (dir) => { if (dir && !/[$`]/.test(dir)) execCwd = expandPath(dir, execCwd); });
   if (!t.length) return cwd;
   if (execCwd !== cwd) {
-    scanSegment(t, execCwd, { ...ctx, wrapped: true });
+    scanSegment(Object.assign(t.slice(), { stdin: seg.stdin, redirs: seg.redirs, piped: seg.piped }), execCwd, { ...ctx, wrapped: true });
     return cwd;
   }
-  const prog = basename(t[0]).replace(/^(.+?)@.*$/, '$1').replace(/^eas-cli$/, 'eas');
+  const prog = basename(t[0]).replace(/\.(?:exe|cmd|bat)$/i, '').replace(/^(.+?)@.*$/, '$1').replace(/^eas-cli$/, 'eas');
+  const inner = (text, extra = {}) => scanCommand(text, cwd, { ...ctx, pwsh: false, depth: ctx.depth + 1, ...extra });
   const nested = (tokens, computed = ctx.computed) => scanSegment(tokens, cwd, { ...ctx, depth: ctx.depth + 1, computed });
-  if (prog === 'cd') {
+  if (ctx.pwsh && PWSH_CD.has(prog)) {
+    const at = t.findIndex((a) => /^-(?:literal)?path$/i.test(a));
+    const target = at === -1 ? t.slice(1).find((a) => !a.startsWith('-')) : t[at + 1];
+    return target && !/[$`]/.test(target) ? expandPath(target, cwd) : cwd;
+  }
+  if (prog === 'cd' || prog === 'pushd') {
     let k = 1;
     while (/^-[LP]+$/.test(t[k] ?? '')) k++;
     if (t[k] === '--') k++;
@@ -2802,22 +3010,78 @@ function scanSegment(seg, cwd, ctx) {
       const flag = t[k];
       if (flag === '--') { k++; break; }
       if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(flag)) {
-        if (t[k + 1] !== undefined) scanCommand(t[k + 1], cwd, { ...ctx, depth: ctx.depth + 1 });
+        if (t[k + 1] !== undefined) inner(t[k + 1]);
         return cwd;
       }
-      if (flag === '-s' || flag === '--help' || flag === '--version') return cwd;
+      if (flag === '--help' || flag === '--version') return cwd;
+      if (flag === '-s') { k = t.length; break; }
       if (['-o', '+o', '-O', '+O', '--rcfile', '--init-file'].includes(flag)) k++;
     }
     const wrapped = t[k] && t[k] !== '-' ? matchShipStep(t.slice(k), cwd, ctx, true) : null;
     if (wrapped) ctx.out.push(wrapped);
     else if (t[k] && t[k] !== '-') runShellScript(t[k], t.slice(k + 1), cwd, ctx);
+    else scanStdin(seg, cwd, ctx, inner);
     return cwd;
   }
-  if (t[0].includes('/') || /\.(sh|bash|zsh)$/.test(t[0])) {
+  if (prog === 'source' || prog === '.') {
+    if (t[1]) runShellScript(t[1], t.slice(2), cwd, ctx);
+    return cwd;
+  }
+  if (prog === 'pwsh' || prog === 'powershell') {
+    const at = t.findIndex((a, k) => k > 0 && /^[-/](?:c|command|f|file)$/i.test(a));
+    const bare = t.findIndex((a, k) => k > 0 && !/^[-/]/.test(a) && !/^[-/](?:ex|ep|executionpolicy|v|version|wd|workingdirectory|w|windowstyle|o|of|outputformat|if|inputformat|config|configurationname|settingsfile)$/i.test(t[k - 1]));
+    const file = at === -1 ? prog === 'pwsh' || /\.ps1$/i.test(t[bare] ?? '') : /^.f/i.test(t[at]);
+    const rest = at === -1 ? (bare === -1 ? [] : t.slice(bare)) : t.slice(at + 1);
+    if (!rest.length) return cwd;
+    if (file) runShellScript(rest[0].replace(/\\/g, '/'), rest.slice(1), cwd, ctx);
+    else inner(rest.join(' '), { pwsh: true });
+    return cwd;
+  }
+  if (prog === 'cmd') {
+    const at = t.findIndex((a) => /^\/[ck]$/i.test(a));
+    if (at !== -1) inner(t.slice(at + 1).join(' '));
+    return cwd;
+  }
+  if (ctx.pwsh && (prog === 'invoke-expression' || prog === 'iex')) {
+    inner(t.slice(1).filter((a) => !/^-command$/i.test(a)).join(' '), { pwsh: true });
+    return cwd;
+  }
+  if (ctx.pwsh && (prog === 'start-process' || prog === 'saps' || prog === 'start')) {
+    const list = t.findIndex((a) => /^-arg/i.test(a));
+    const name = t.findIndex((a) => /^-filepath$/i.test(a));
+    const file = name === -1 ? t[1] : t[name + 1];
+    let end = list + 1;
+    while (list !== -1 && end < t.length && !/^-(?:wait|nonewwindow|passthru|workingdirectory|verb|windowstyle|redirect\w+)$/i.test(t[end])) end++;
+    if (file) nested([file, ...(list === -1 ? [] : t.slice(list + 1, end).join(' ').split(/[\s,]+/).filter(Boolean))]);
+    return cwd;
+  }
+  if (prog === 'script') {
+    const at = t.findIndex((a) => /^-[a-zA-Z]*c$/.test(a) || a === '--command');
+    if (at !== -1) { if (t[at + 1]) inner(t[at + 1]); return cwd; }
+    let k = 1;
+    while (t[k]?.startsWith('-')) k += t[k] === '-t' ? 2 : 1;
+    nested(t.slice(k + 1));
+    return cwd;
+  }
+  if (INLINE_CODE[prog] && scanInlineCode(prog, t, cwd, ctx)) return cwd;
+  if (prog === 'tmux' || prog === 'screen') {
+    for (const arg of t.slice(1)) if (/\s/.test(arg)) inner(arg);
+    return cwd;
+  }
+  if (prog === 'parallel') {
+    const stop = t.findIndex((a) => /^:::/.test(a));
+    let k = 1;
+    while (t[k]?.startsWith('-')) k += /^-[jNnaIS]$|^--(?:jobs|joblog|results|delay|retries|timeout|arg-file|colsep|max-args)$/.test(t[k]) ? 2 : 1;
+    const words = t.slice(k, stop === -1 ? t.length : stop);
+    if (words.length === 1) inner(words[0], { computed: true });
+    else nested(words, true);
+    return cwd;
+  }
+  if (t[0].includes('/') || /\.(sh|bash|zsh|ps1)$/i.test(t[0])) {
     if (runShellScript(t[0], t.slice(1), cwd, ctx, false)) return cwd;
   }
   if (prog === 'eval') {
-    scanCommand(t.slice(1).join(' '), cwd, { ...ctx, depth: ctx.depth + 1 });
+    inner(t.slice(1).join(' '));
     return cwd;
   }
   if (prog === 'xargs') {
@@ -2883,6 +3147,9 @@ function scanSegment(seg, cwd, ctx) {
     return cwd;
   }
   if (['docker', 'podman', 'docker-compose', 'podman-compose'].includes(prog)) {
+    const run = t.findIndex((a, k) => k > 0 && (a === 'run' || a === 'exec'));
+    const program = run === -1 ? -1 : t.findIndex((a, k) => k > run && (MANAGERS.has(basename(a)) || SHELLS.has(basename(a)) || RUNNERS.has(basename(a))));
+    if (program !== -1) { scanElsewhere(`${prog} ${t[run]}`, cwd, ctx, (there) => scanSegment(t.slice(program), cwd, there)); return cwd; }
     const r = findImagePush(prog, t.slice(1));
     if (r?.prog && !r.skipScan && (t[0] !== prog || t !== seg || ctx.wrapped)) r.skipScan = 'the push uses a wrapped or explicitly selected executable. Save from the same image store';
     if (r) ctx.out.push({ ...r, cwd, dryRun: false, computed: ctx.computed, image: true });
@@ -2908,11 +3175,20 @@ function scanSegment(seg, cwd, ctx) {
   }
   if (prog === 'ssh') {
     if (sshLoadsImage(t.slice(1))) ctx.out.push({ manager: `${prog} docker load`, cwd, dryRun: false, computed: ctx.computed, image: true, loadOverSsh: true });
+    else scanElsewhere(prog, cwd, ctx, (there) => {
+      if (sshCommand(t.slice(1))) scanCommand(sshCommand(t.slice(1)), cwd, there);
+      else if (seg.stdin?.text) scanCommand(seg.stdin.text, cwd, there);
+    });
     return cwd;
   }
   if (prog === 'gh') {
     if (t[1] === 'pr' && t[2] === 'merge' && !t.includes('--help')) {
       ctx.out.push({ manager: 'gh pr merge', prMerge: true, cwd, dryRun: false, computed: ctx.computed, command: t.join(' ') });
+      return cwd;
+    }
+    const merge = findApiMerge(t.slice(1));
+    if (merge) {
+      ctx.out.push({ manager: 'gh api', prMerge: true, cwd, dryRun: false, computed: ctx.computed, command: merge });
       return cwd;
     }
     const workflow = findWorkflowRun(t.slice(1));
@@ -2953,7 +3229,11 @@ function scanSegment(seg, cwd, ctx) {
     ctx.out.push({ ...base, manager: 'yarn npm', tarballArg: null, unsupported: true });
     return cwd;
   }
-  const idx = pos.indexOf('publish');
+  if (prog === 'npm' && pos[0] === 'stage' && pos[1] === 'approve') {
+    ctx.out.push({ ...base, manager: 'npm stage approve', stageApprove: true });
+    return cwd;
+  }
+  const idx = prog === 'npm' && /^publ?i?s?$/.test(pos[0] ?? '') && 'publish'.startsWith(pos[0]) ? 0 : pos.indexOf('publish');
   if (idx === -1) return cwd;
   if (prog === 'npm' && idx === 1 && pos[0] === 'stage') {
     ctx.out.push({ ...base, manager: 'npm stage', tarballArg: pos[2] ?? null, unsupported: false });
@@ -2966,13 +3246,72 @@ function scanSegment(seg, cwd, ctx) {
 }
 
 function scanCommand(command, cwd, ctx) {
-  for (const seg of tokenize(command)) cwd = scanSegment(seg, cwd, ctx);
+  const at = new Map([[0, cwd]]);
+  let prev = null;
+  for (const seg of ctx.pwsh ? tokenizePwsh(command) : tokenize(command)) {
+    const known = seg.scope.findLastIndex((id) => at.has(id));
+    const here = at.get(seg.scope[known]);
+    const id = seg.scope[seg.scope.length - 1];
+    seg.from = seg.piped ? prev : null;
+    if (seg.stdin?.text !== undefined && ['cat', 'tee'].includes(basename(seg[0]))) {
+      const target = seg.redirs.find((r) => r.op === '>' || r.op === '>|')?.target ?? (basename(seg[0]) === 'tee' ? seg[1] : undefined);
+      if (target && !/[$`]/.test(target)) ctx.written.set(expandPath(target, here), seg.stdin.text);
+    }
+    at.set(id, scanSegment(seg, here, ctx));
+    prev = seg;
+  }
 }
 
-export function findPublishes(command, startCwd) {
+function scanStdin(seg, cwd, ctx, inner) {
+  const { stdin, from } = seg;
+  if (stdin?.text !== undefined) return inner(stdin.text);
+  if (stdin?.file) return runShellScript(stdin.file, [], cwd, ctx);
+  if (!from) return;
+  const [head, ...args] = unwrap(stripKeywords(from));
+  const prog = basename(head ?? '');
+  if (prog === 'cat' && from.stdin?.text !== undefined) return inner(from.stdin.text);
+  if (prog === 'cat') { for (const file of args.filter((a) => !a.startsWith('-'))) runShellScript(file, [], cwd, ctx); return; }
+  if (prog === 'echo' || prog === 'printf') inner(args.filter((a) => !/^-[neE]+$/.test(a)).join(' ').replace(/\\n/g, '\n'));
+}
+
+const INLINE_CODE = { node: /^(?:-e|-p|-pe|--eval|--print)$/, bun: /^(?:-e|--eval)$/, python: /^-c$/, python3: /^-c$/, perl: /^-[a-zA-Z]*e$/, ruby: /^-e$/ };
+const SPAWN_CALL = /\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|system|popen|Popen|run|call|check_call|check_output)\s*\(|\bBun\.\$|\bsystem\b/;
+const INLINE_PUBLISH = /\b(npm|pnpm|yarn|bun|twine|cargo|uv|poetry)\b[\s"',[\]()]+(publish|upload)\b/;
+
+// DECISION: a publish inside node -e or python -c is matched as text next to a process-spawning call, not parsed as that language, because the hook must stay small and a printed or searched "npm publish" must stay silent.
+function scanInlineCode(prog, t, cwd, ctx) {
+  const at = t.findIndex((a, k) => k > 0 && INLINE_CODE[prog].test(a));
+  if (at === -1 || t[at + 1] === undefined) return false;
+  const hit = SPAWN_CALL.test(t[at + 1]) && !t[at + 1].includes('--dry-run') && INLINE_PUBLISH.exec(t[at + 1]);
+  if (hit) ctx.out.push({ manager: `${hit[1]} ${hit[2]}`, elsewhere: `code passed to ${prog} ${t[at]}`, cwd, dryRun: false, computed: ctx.computed });
+  return true;
+}
+
+function isRegistryPublish(p) {
+  return !p.dryRun && (p.tarballArg !== undefined || p.orchestrator || p.cargo || p.elsewhere || (p.release && !/^(?:gh release|notarytool submit)$/.test(p.manager)));
+}
+
+// DECISION: only registry publishes are reported from a command that runs on another host or in a container, not deploys or uploads, because their files are not on this machine and every other family would only ask about paths that do not exist here.
+function scanElsewhere(label, cwd, ctx, scan) {
   const out = [];
+  scan({ ...ctx, out, pwsh: false, depth: ctx.depth + 1, written: new Map() });
+  const hit = out.find(isRegistryPublish);
+  if (hit) ctx.out.push({ manager: hit.tarballArg !== undefined ? `${hit.manager} publish` : hit.manager, elsewhere: label, cwd, dryRun: false, computed: ctx.computed });
+}
+
+function findApiMerge(args) {
+  if (args[0] !== 'api') return null;
+  const text = args.join(' ');
+  if (args.includes('graphql')) return /\b(?:mergePullRequest|enablePullRequestAutoMerge|mergeBranch)\b/.test(text) ? 'gh api graphql merge' : null;
+  const path = args.find((a) => /(?:^|\/)repos\/[^/]+\/[^/]+\/(?:pulls\/[^/]+\/merge|merges)$/.test(a));
+  if (!path) return null;
+  const method = (optionValue(args, '--method') ?? optionValue(args, '-X') ?? args.find((a) => /^-X./.test(a))?.slice(2) ?? (args.some((a) => /^(?:-f|-F|--field|--raw-field|--input)(?:=|$)/.test(a)) ? 'POST' : 'GET')).toUpperCase();
+  return method === (path.endsWith('/merges') ? 'POST' : 'PUT') ? `gh api ${path}` : null;
+}
+
+export function findPublishes(command, startCwd, { pwsh = false, out = [] } = {}) {
   const shipCfg = { cache: new Map(), errors: [] };
-  scanCommand(command, startCwd, { out, depth: 0, computed: false, shipCfg });
+  scanCommand(command, startCwd, { out, depth: 0, computed: false, shipCfg, pwsh, written: new Map() });
   if (out.length) for (const e of shipCfg.errors) out.push({ manager: 'ship step', shipConfigError: e.source, cwd: startCwd, dryRun: false, computed: false });
   return out;
 }
@@ -3059,11 +3398,9 @@ function workflowShipStep(body) {
       script = lines.slice(i + 1, end).map((line) => line.trimStart()).join(value.startsWith('>') ? ' ' : '\n');
       i = end - 1;
     }
-    const segments = tokenize(script, true);
+    const segments = tokenize(script);
     for (const segment of segments) {
-      const first = segment.findIndex((arg) => !['if', 'then', 'else', 'elif', 'do', '!', '{'].includes(arg));
-      if (first < 0) continue;
-      let tokens = unwrap(segment.slice(first));
+      let tokens = unwrap(stripKeywords(segment));
       if (RUNNERS.has(tokens[0])) tokens = deployPositionals(tokens.slice(1), RUNNER_VALUE_OPTS);
       if (/^python(?:\d(?:\.\d+)?)?$/.test(tokens[0]) && tokens[1] === '-m') tokens = tokens.slice(2);
       if (!tokens.length) continue;
@@ -3071,7 +3408,7 @@ function workflowShipStep(body) {
       const args = tokens.slice(1);
       if (SHELLS.has(prog)) {
         const at = args.findIndex((arg) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg));
-        if (at !== -1 && args[at + 1]) segments.push(...tokenize(args[at + 1], true));
+        if (at !== -1 && args[at + 1]) segments.push(...tokenize(args[at + 1]));
         continue;
       }
       if (/^(npm|pnpm|yarn|bun|cargo|wrangler)$/.test(prog) && args.some((arg) => /^--dry-run(?:=true)?$/.test(arg))) continue;
@@ -3094,8 +3431,32 @@ function workflowShipStep(body) {
   return null;
 }
 
+// DECISION: a dispatch without --ref is judged on the working tree and on the last fetched refs/remotes/origin/HEAD, not on the working tree alone, because GitHub runs the file from the remote default branch and the hook must stay offline.
 function evaluateWorkflowRun(p) {
   if (!p.workflow) return null;
+  const local = judgeWorkflow(p);
+  if (local || p.ref || p.remote) return local;
+  const git = gitCommonDir(p.cwd);
+  const ref = 'refs/remotes/origin/HEAD';
+  try {
+    if (!git || /^[+-]?\d+$/.test(p.workflow)) return null;
+    const files = gitRun(git.root, ['ls-tree', '--name-only', '--end-of-options', ref, '.github/workflows/'], undefined, OFFLINE_GIT()).toString().split('\n').map((f) => basename(f)).filter((f) => /\.ya?ml$/i.test(f));
+    for (const file of files) {
+      if (/\.ya?ml$/i.test(p.workflow) && file !== p.workflow) continue;
+      const body = gitRun(git.root, ['show', '--no-textconv', '--end-of-options', `${ref}:.github/workflows/${file}`], undefined, OFFLINE_GIT()).toString();
+      if (file !== p.workflow && workflowTitle(body).toLowerCase() !== p.workflow.toLowerCase()) continue;
+      const step = workflowShipStep(body);
+      if (step) return `\`gh workflow run ${p.workflow}\` runs the file on the remote default branch, and .github/workflows/${file} there (as last fetched from origin) runs \`${step}\`, unlike your local copy. It ships from the CI runner, so gate the same artifact locally first (\`shipsafe check <file>\`), or review the workflow before you dispatch it.`;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+const OFFLINE_GIT = () => ({ ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' });
+
+function judgeWorkflow(p) {
   const arg = p.workflow;
   let unreadable = false;
   try {
@@ -3116,7 +3477,7 @@ function evaluateWorkflowRun(p) {
             if (!byFile && title.toLowerCase() !== arg.toLowerCase()) continue;
           }
           if (p.ref) {
-            body = gitRun(git.root, ['show', '--no-textconv', '--end-of-options', `${p.ref}:.github/workflows/${file}`], undefined, { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' });
+            body = gitRun(git.root, ['show', '--no-textconv', '--end-of-options', `${p.ref}:.github/workflows/${file}`], undefined, OFFLINE_GIT());
           }
         } catch (e) {
           if (p.ref || !['ENOENT', 'ENOTDIR'].includes(e.code)) unreadable = true;
@@ -3145,6 +3506,8 @@ function evaluatePublish(p) {
 function evaluateOne(p) {
   if (p.shipConfigError) return `shipSteps in ${p.shipConfigError} must be an array of non-empty strings with one command per entry, so no ship step could be matched. Fix it.`;
   if (p.shipStep) return evaluateShipStep(p);
+  if (p.elsewhere) return `\`${p.manager}\` runs through ${p.elsewhere}, where shipsafe cannot see what ships. Pack, run \`shipsafe check <file>.tgz\` and publish that file with a plain command here, or gate it where it runs.`;
+  if (p.stageApprove) return p.dryRun ? null : '`npm stage approve` makes a staged version public, and shipsafe cannot see the staged file from here. Approve it only if the exact tarball that was staged passed `shipsafe check`; afterwards run `shipsafe verify <file>.tgz`.';
   if (p.tagPush) return [evaluateTagPush(p), evaluateBranchPush(p)].filter(Boolean).join('\n') || null;
   if (p.prMerge) return evaluatePrMerge(p);
   if (p.workflowRun) return evaluateWorkflowRun(p);
@@ -3154,11 +3517,12 @@ function evaluateOne(p) {
   if (p.deploy) return evaluateDeploy(p);
   const cmd = `${p.manager} publish`;
   if (p.dryRun) return null;
-  if (p.orchestrator) return `\`${p.manager}\` packs and publishes on its own, so shipsafe never sees what ships. Pack each package (\`npm pack --workspaces --pack-destination out\`), gate them with \`shipsafe check out/*.tgz\`, then publish each checked file with \`npm publish out/<file>.tgz\`. Dry runs (\`--dry-run\`) pass.`;
+  if (p.orchestrator) return `\`${p.manager}\` packs and publishes on its own, so shipsafe never sees what ships. Pack each package (\`npm pack --workspaces --pack-destination out\`), gate them with \`shipsafe check out/*.tgz\`, then publish each checked file with \`npm publish ./out/<file>.tgz\`. Dry runs (\`--dry-run\`) pass.`;
   if (p.computed) return `\`${cmd}\` gets its tarball from xargs or find, so shipsafe cannot see which file ships. Name the checked .tgz literally: \`${cmd} <file>.tgz\`.`;
   if (p.unsupported) return `\`${cmd}\` cannot publish a prebuilt tarball. Pack, run \`shipsafe check <file>.tgz\`, then publish that file with \`npm publish <file>.tgz\`.`;
   if (!p.tarballArg) return `\`${cmd}\` without a tarball publishes the working tree, which nothing has checked. Build, pack (\`npm pack\`), run \`shipsafe check <file>.tgz\`, then \`${cmd} <file>.tgz\`.`;
   if (!/\.(tgz|tar\.gz)$/i.test(p.tarballArg)) return `\`${cmd} ${p.tarballArg}\` does not name a .tgz tarball. Publish only a packed tarball that passed \`shipsafe check\`.`;
+  if (p.manager.startsWith('npm') && /^[^\s.~/\\@:$`]+\/[^\s/\\]+$/.test(p.tarballArg)) return `npm reads \`${p.tarballArg}\` as the GitHub repository ${p.tarballArg}, not as the local file. Name the file with a leading ./: \`${cmd} ./${p.tarballArg}\`.`;
   const t = resolveTarball(p.tarballArg, p.cwd);
   if (t.error) return t.error;
   if (!existsSync(t.path) || !statSync(t.path).isFile()) return `tarball not found: ${t.path}`;
@@ -3211,6 +3575,8 @@ function claimToolUse(id) {
   return true;
 }
 
+const SHIP_TEXT = /publish|deploy|release|push|upload|ship|sync|submit|merge|vercel|railway|rclone|azcopy|rsync|scp|\bnpm\b.*\bpub/i;
+
 function runHook() {
   let input;
   try {
@@ -3218,15 +3584,28 @@ function runHook() {
   } catch {
     return 0;
   }
-  if (input?.tool_name !== 'Bash' || typeof input?.tool_input?.command !== 'string') return 0;
+  if (input?.tool_name !== 'Bash' && input?.tool_name !== 'PowerShell') return 0;
   if (!claimToolUse(input.tool_use_id)) return 0;
-  const command = input.tool_input.command;
-  let reasons;
-  try {
-    reasons = findPublishes(command, input.cwd || process.cwd()).map(evaluatePublish).filter(Boolean);
-  } catch (e) {
-    if (!/\bpublish\b/.test(command)) return 0;
-    reasons = [`shipsafe could not parse this publish command (${e.message}); run the publish as a plain \`npm publish <file>.tgz\``];
+  const command = input.tool_input?.command;
+  const reasons = [];
+  if (typeof command !== 'string') reasons.push(`the ${input.tool_name} call carries no command text, so shipsafe cannot tell whether it publishes something.`);
+  else {
+    const found = [];
+    let unread = null;
+    try {
+      findPublishes(command, input.cwd || process.cwd(), { pwsh: input.tool_name === 'PowerShell', out: found });
+    } catch (e) {
+      if (found.length || SHIP_TEXT.test(command)) unread = `shipsafe could not read all of this command (${e.message}); run the publish or deploy as a plain command of its own.`;
+    }
+    for (const p of found) {
+      try {
+        const reason = evaluatePublish(p);
+        if (reason) reasons.push(reason);
+      } catch (e) {
+        reasons.push(`shipsafe could not judge \`${p.command ?? p.manager}\` (${e.message}); check what it ships before you allow it.`);
+      }
+    }
+    if (unread) reasons.push(unread);
   }
   if (!reasons.length) return 0;
   process.stdout.write(JSON.stringify({

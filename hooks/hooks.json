@@ -12,7 +12,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -22,7 +23,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -32,7 +34,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -42,7 +45,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -52,7 +56,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -62,7 +67,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -72,7 +78,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -82,7 +89,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -92,7 +100,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -102,7 +111,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -112,7 +122,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -122,7 +133,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -132,7 +144,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -142,7 +155,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -152,7 +166,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -162,7 +177,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -172,7 +188,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -182,7 +199,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -192,7 +210,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -202,7 +221,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -212,27 +232,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
-          },
-          {
-            "type": "command",
-            "if": "Bash(*docker*save*ssh*)",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
-              "hook"
-            ],
-            "timeout": 300
-          },
-          {
-            "type": "command",
-            "if": "Bash(*podman*save*ssh*)",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
-              "hook"
-            ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -242,7 +243,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -252,7 +254,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -262,7 +265,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -272,7 +276,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -282,7 +287,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -292,7 +298,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -302,7 +309,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -312,7 +320,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -322,7 +331,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -332,7 +342,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -342,7 +353,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -352,7 +364,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -362,7 +375,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -372,7 +386,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -382,7 +397,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -392,7 +408,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -402,7 +419,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -412,7 +430,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -422,7 +441,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -432,7 +452,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -442,7 +463,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -452,7 +474,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -462,7 +485,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -472,7 +496,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -482,7 +507,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -492,7 +518,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -502,7 +529,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -512,7 +540,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -522,7 +551,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -532,7 +562,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -542,7 +573,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -552,7 +584,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -562,7 +595,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -572,7 +606,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -582,7 +617,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -592,7 +628,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -602,7 +639,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -612,7 +650,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -622,7 +661,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -632,7 +672,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -642,7 +683,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -652,7 +694,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -662,7 +705,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -672,7 +716,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -682,7 +727,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -692,7 +738,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -702,7 +749,8 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
           },
           {
             "type": "command",
@@ -712,7 +760,1058 @@
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
               "hook"
             ],
-            "timeout": 300
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*npm* pub*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*npm*stage*approve*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*ssh*docker*load*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*ssh*podman*load*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*gh*api*merge*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*gh*api*AutoMerge*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*release*.ps1*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*deploy*.ps1*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*ship*.ps1*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*.ps1 release*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*.ps1 deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*.ps1 redeploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*.ps1 ship*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          }
+        ]
+      },
+      {
+        "matcher": "PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "PowerShell(*publish*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*semantic-release*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*release-it*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(np)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(np *)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(* np)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(* np *)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*wrangler*pages*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*vercel*--prebuilt*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*netlify*deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*ntl*deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*firebase*deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*gh*release*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*eas*update*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*nuget*push*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*gem*push*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*twine*upload*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*maturin*upload*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*helm*push*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*docker*push*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*podman*push*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*buildx*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*type=registry*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*wrangler*deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*wrangler*versions*upload*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*run release*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*run deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*run ship*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*run-script *)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*make*release*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*make*deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*make*ship*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*s3 sync*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*s3 cp*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*gsutil*rsync*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*gsutil*cp*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*gcloud*storage*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*upload-batch*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*blob sync*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*azcopy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*rclone*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*rsync*:*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*scp*:*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*vercel*--prod*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*vercel*deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*vercel)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(vercel)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*fly*deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*fly*launch*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*railway up*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*gcloud*deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*sam deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*cdk deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*serverless deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*sls deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*goreleaser*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*mvn*deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*mvnw*deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*git*push*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*gh*pr*merge*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*notarytool*submit*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*gh*workflow*run*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*release*.sh*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*deploy*.sh*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*ship*.sh*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*.sh release*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*.sh deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*.sh redeploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*.sh ship*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*npm* pub*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*npm*stage*approve*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*ssh*docker*load*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*ssh*podman*load*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*gh*api*merge*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*gh*api*AutoMerge*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*release*.ps1*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*deploy*.ps1*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*ship*.ps1*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*.ps1 release*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*.ps1 deploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*.ps1 redeploy*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*.ps1 ship*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
           }
         ]
       }

@@ -15,11 +15,11 @@ jobs:
       matrix:
         node: [18, 20, 22]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: npm test
       - name: Dogfood the CLI package
         working-directory: cli
@@ -31,12 +31,12 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Install Claude Code for plugin validation
-        run: npm install -g @anthropic-ai/claude-code@2.1.333
+        run: npm install -g @anthropic-ai/claude-code@2.1.358
       - name: Validate the plugin and marketplace
         run: |
           claude plugin validate . --strict
@@ -48,8 +48,8 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Pack and gate the CLI package
@@ -58,7 +58,7 @@ jobs:
           (cd cli && npm pack --pack-destination ../out)
           node cli/shipsafe.mjs check out/*.tgz --format markdown >> "$GITHUB_STEP_SUMMARY"
           node cli/shipsafe.mjs check out/*.tgz --format sarif > out/shipsafe.sarif
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@v4
         if: always() && hashFiles('out/shipsafe.sarif') != ''
         with:
           sarif_file: out/shipsafe.sarif
@@ -67,7 +67,7 @@ jobs:
   action:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: packed
         uses: ./
         with:

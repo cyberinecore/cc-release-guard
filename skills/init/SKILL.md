@@ -33,13 +33,13 @@ Report findings grouped by rule with the fix for each, and repeat until it passe
 
 ## 4. CI (offer; write it only when asked)
 
-Show the step that gates the same file CI publishes. It needs the CLI in the project's `devDependencies` from a release tag (`npm install --save-dev github:cyberinecore/cc-release-guard#v0.3.1`), so the lockfile pins the commit and `npm ci` installs exactly the reviewed code:
+Show the step that gates the same file CI publishes. It needs the CLI in the project's `devDependencies` from a release tag (`npm install --save-dev github:cyberinecore/cc-release-guard#v0.3.1`), so the lockfile pins the commit and `npm ci` installs exactly the reviewed code. npm 12 refuses git dependencies by default, so add `allow-git=root` to the project's `.npmrc`:
 
 ```sh
 npm ci
 npm pack --pack-destination out
 node_modules/.bin/shipsafe check out/<name>-<version>.tgz
-npm publish out/<name>-<version>.tgz --provenance --access public
+npm publish ./out/<name>-<version>.tgz --access public
 ```
 
-Publish the file the gate checked, not the working tree.
+Publish the file the gate checked, not the working tree. Keep the leading `./`: npm reads `out/<file>.tgz` as a GitHub repository. How the job authenticates, and staging the version for a human to approve, are in the CI section of `/cyberine-releaseguard:release`.

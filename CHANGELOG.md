@@ -2,6 +2,19 @@
 
 All notable changes to shipsafe. Versions follow `version` in `.claude-plugin/plugin.json`, which always equals `cli/package.json` and `VERSION` in `cli/shipsafe.mjs`.
 
+## [Unreleased]
+
+- The hook covers the `PowerShell` tool, `pwsh` and `.ps1` scripts, with the same filters as `Bash`. The filters follow Claude Code's documentation and were not measured in a live Windows session.
+- The hook reads shell structure instead of splitting on separators: publishes inside `if`, loops, `{ }`, `$( )`, heredocs, stdin-fed shells, `source`, `tmux`, `parallel` and inline `node -e` or `python -c` code are seen, a `cd` inside `( )` no longer leaks out, and text in heredocs, comments and redirections no longer causes a false ask.
+- New asks: npm's short forms (`npm pub`), `npm stage approve`, registry publishes over `ssh` or inside `docker run|exec`, and merges through `gh api` when `askOnBranchPush` is on.
+- `npm publish dir/file.tgz` without a leading `./` asks, because npm reads that path as a GitHub repository. Hints and skills now print the `./` form.
+- `make <target>` follows prerequisites one level, and `gh workflow run` also judges the workflow on the remote's default branch, read from the local git refs.
+- A zip entry whose local header name differs from the central directory is an `archive-integrity` finding.
+- A failure while reading one command no longer discards the findings of the others, and a command with a publish or deploy word that cannot be read asks.
+- Hook entries set `onFailure: "continue"`, so a timeout in Code Mode does not refuse the command. Two filters that spanned a pipe could never match and were replaced.
+- The manifest declares `network.hosts`. CI validates the plugin with Claude Code 2.1.358 and uses the current major versions of its actions.
+- Skills: the CI template uses trusted publishing with `npm stage publish` and a human approval, and covers npm 12's refusal of git dependencies and passkey 2FA.
+
 ## [0.3.1] - 2026-12-02
 
 - Fixes from a logic review of the 0.3.0 gates: `gh release` asset labels containing `/` and unresolved brace or bracket globs now ask; `gh workflow run` handles `--json`, `-R` before `run`, `--ref`, and picks a workflow by file name or by its top-level `name:` correctly, without asking for dry runs or echoed commands; `notarytool submit` reads packed short options and ignores `xcrun --find`; an app zip wins over a VSIX marker, AppleDouble files are dropped only when they really are AppleDouble, and symlink chains that leave the bundle are reported; `shipSteps` entries hold one command each and a path entry does not match a command found on `PATH`; `env -C`, `npm --prefix`, `make -C<dir>` and inline make recipes use the right directory; `ssh ... docker load` is detected per remote command; the image scan is skipped with a reason for `--context`/`--host` and `--all-tags` pushes, unreadable temp dirs, oversized saves and zstd layers.

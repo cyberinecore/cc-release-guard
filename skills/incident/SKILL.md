@@ -7,7 +7,7 @@ user-invocable: true
 
 # shipsafe incident
 
-An on-demand incident tool, not a release stage. This skill does not log in, publish, unpublish or deprecate by itself, and does not read token values: every registry-changing command goes to the user to run with the `!` prefix, because it needs their OTP.
+An on-demand incident tool, not a release stage. This skill does not log in, publish, unpublish or deprecate by itself, and does not read token values: every registry-changing command goes to the user to run with the `!` prefix, because it needs their OTP. With a passkey or security key there is no code: they run the same command without `--otp` in their own terminal, where npm opens the browser.
 
 ## 1. Find what shipped
 

@@ -63,13 +63,13 @@ claude plugin marketplace add cyberinecore/cc-release-guard
 claude plugin install cyberine-releaseguard@cyberine-releaseguard
 ```
 
-Official sources are only `github.com/cyberinecore/cc-release-guard` and the npm package `@cyberinecore/shipsafe`; anything under another owner is not this project. The release tags of this repository are the newest channel. The npm package holds the same CLI, but not every release is published there: on 2026-12-26 npm had 0.2.0 and the newest tag was `v0.3.1`, so the npm version lacks everything the [changelog](CHANGELOG.md) lists after 0.2.0. Check with `npm view @cyberinecore/shipsafe version` before you install it (`npm install --save-dev --save-exact @cyberinecore/shipsafe`).
+Official sources are only `github.com/cyberinecore/cc-release-guard` and the npm package `@cyberinecore/shipsafe`; anything under another owner is not this project. The release tags of this repository are the newest channel. The npm package holds the same CLI, but not every release is published there: on 2026-12-26 npm had 0.2.0 and the newest tag was `v0.4.0`, so the npm version lacks everything the [changelog](CHANGELOG.md) lists after 0.2.0. Check with `npm view @cyberinecore/shipsafe version` before you install it (`npm install --save-dev --save-exact @cyberinecore/shipsafe`).
 
 The plugin needs Claude Code 2.1.139 or later, the first version with exec-form hooks (`args`); on an older Claude Code the hook does not run. The hook needs Node.js 18 or later on `PATH`. If `node` is missing, the hook errors and Claude Code carries on without it.
 
 ## Use in CI
 
-Add the CLI to the project's `devDependencies` from a release tag (`npm install --save-dev github:cyberinecore/cc-release-guard#v0.3.1`), so the lockfile pins the commit and `npm ci` installs exactly the reviewed code. npm 12 refuses git dependencies by default (`EALLOWGIT`), so put `allow-git=root` in the project's `.npmrc`; it allows only the git dependencies your own `package.json` names. Then gate the packed file:
+Add the CLI to the project's `devDependencies` from a release tag (`npm install --save-dev github:cyberinecore/cc-release-guard#v0.4.0`), so the lockfile pins the commit and `npm ci` installs exactly the reviewed code. npm 12 refuses git dependencies by default (`EALLOWGIT`), so put `allow-git=root` in the project's `.npmrc`; it allows only the git dependencies your own `package.json` names. Then gate the packed file:
 
 ```sh
 npm ci
@@ -98,7 +98,7 @@ Or use the composite action from this repository, which runs the CLI from its ow
 
 Then publish each path the action lists in its `tarballs` output.
 
-Inputs: `tarballs` (a glob such as `out/*.tgz`; empty packs `working-directory` with `npm pack`), `working-directory`, `summary` (`true`/`false`). Output `tarballs` lists the absolute paths that passed, so the publish step uploads exactly those files. `@v0` follows the latest 0.x release; pin a full tag such as `@v0.3.1`, or a commit SHA, to freeze the exact gate. Each tag runs the CLI of that version; not every version is on npm.
+Inputs: `tarballs` (a glob such as `out/*.tgz`; empty packs `working-directory` with `npm pack`), `working-directory`, `summary` (`true`/`false`). Output `tarballs` lists the absolute paths that passed, so the publish step uploads exactly those files. `@v0` follows the latest 0.x release; pin a full tag such as `@v0.4.0`, or a commit SHA, to freeze the exact gate. Each tag runs the CLI of that version; not every version is on npm.
 
 To see the result in review, append `--format markdown` output to the job summary and upload `--format sarif` output with `github/codeql-action/upload-sarif` (needs `security-events: write`); this repo's `.github/workflows/ci.yml` does both.
 

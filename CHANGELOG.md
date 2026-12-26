@@ -2,7 +2,7 @@
 
 All notable changes to shipsafe. Versions follow `version` in `.claude-plugin/plugin.json`, which always equals `cli/package.json` and `VERSION` in `cli/shipsafe.mjs`.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-26
 
 - The hook covers the `PowerShell` tool, `pwsh` and `.ps1` scripts, with the same filters as `Bash`. The filters follow Claude Code's documentation and were not measured in a live Windows session.
 - The hook reads shell structure instead of splitting on separators: publishes inside `if`, loops, `{ }`, `$( )`, heredocs, stdin-fed shells, `source`, `tmux`, `parallel` and inline `node -e` or `python -c` code are seen, a `cd` inside `( )` no longer leaks out, and text in heredocs, comments and redirections no longer causes a false ask.

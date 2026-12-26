@@ -77,7 +77,7 @@ When the user says the publish succeeded, prove that the registry holds the chec
 
 ## CI
 
-CI publishes never pass through the hook, so the job runs the gate itself, on the same file it uploads. Add the CLI to the project's `devDependencies` from a release tag (`npm install --save-dev github:cyberinecore/cc-release-guard#v0.3.1`), so the lockfile pins the commit and `npm ci` installs exactly the reviewed code. npm 12 refuses git dependencies by default, so also add `allow-git=root` to the project's `.npmrc`.
+CI publishes never pass through the hook, so the job runs the gate itself, on the same file it uploads. Add the CLI to the project's `devDependencies` from a release tag (`npm install --save-dev github:cyberinecore/cc-release-guard#v0.4.0`), so the lockfile pins the commit and `npm ci` installs exactly the reviewed code. npm 12 refuses git dependencies by default, so also add `allow-git=root` to the project's `.npmrc`.
 
 Prefer trusted publishing (OIDC) with staged publishing. No long-lived token exists, and the job cannot make a version public by itself: a maintainer approves it with 2FA, so the human still makes the final step.
 

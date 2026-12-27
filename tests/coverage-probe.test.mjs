@@ -36,12 +36,12 @@ function hook(command, cwd, tool = 'Bash') {
   return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
 }
 
-// Claude Code's tool(<glob>) filter: the pattern is tried on each subcommand (hooks docs, 2026-12-26), so a filter that spans a pipe never matches. Quoted text stays in one subcommand.
+// Claude Code's tool(<glob>) filter: the pattern is tried on each subcommand (hooks docs, 2026-12-26), so a filter that spans a pipe never matches. Quoted text stays in one subcommand. Measured on 2.1.358 (2026-12-27): `< file` is dropped before matching, and a trailing `:*` is the old prefix syntax, with the rest of the pattern taken literally.
 function subcommands(command) {
   const parts = [''];
   for (const [piece] of command.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|&&|\|\||[;|\n]|[^"';|&\n]+|./gs)) {
     if (/^(?:&&|\|\||[;|\n])$/.test(piece)) parts.push('');
-    else parts[parts.length - 1] += piece;
+    else parts[parts.length - 1] += /^["']/.test(piece) ? piece : piece.replace(/\s*<(?![<(])\s*[^\s<>]+/g, '');
   }
   return parts.map((p) => p.trim().replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, '')).filter(Boolean);
 }
@@ -50,6 +50,7 @@ function filterMatches(command, tool = 'Bash') {
   return FILTERS.some((f) => {
     const glob = new RegExp(`^${tool}\\((.*)\\)$`, 's').exec(f)?.[1];
     if (glob === undefined) return false;
+    if (glob.endsWith(':*')) return subcommands(command).some((part) => part === glob.slice(0, -2) || part.startsWith(`${glob.slice(0, -2)} `));
     const re = new RegExp(`^${glob.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, tool === 'PowerShell' ? 'si' : 's');
     return subcommands(command).some((part) => re.test(part));
   });

@@ -457,7 +457,7 @@
           },
           {
             "type": "command",
-            "if": "Bash(*rsync*:*)",
+            "if": "Bash(*rsync*:**)",
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
@@ -468,7 +468,7 @@
           },
           {
             "type": "command",
-            "if": "Bash(*scp*:*)",
+            "if": "Bash(*scp*:**)",
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
@@ -898,6 +898,39 @@
           {
             "type": "command",
             "if": "Bash(*.ps1 ship*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(bash)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(sh)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(zsh)",
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
@@ -1364,7 +1397,7 @@
           },
           {
             "type": "command",
-            "if": "PowerShell(*rsync*:*)",
+            "if": "PowerShell(*rsync*:**)",
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
@@ -1375,7 +1408,7 @@
           },
           {
             "type": "command",
-            "if": "PowerShell(*scp*:*)",
+            "if": "PowerShell(*scp*:**)",
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
@@ -1805,6 +1838,39 @@
           {
             "type": "command",
             "if": "PowerShell(*.ps1 ship*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(bash)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(sh)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",
+              "hook"
+            ],
+            "timeout": 300,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(zsh)",
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/cli/shipsafe.mjs",

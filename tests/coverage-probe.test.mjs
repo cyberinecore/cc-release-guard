@@ -1,6 +1,5 @@
 // Coverage probe: one row per real publish or deploy command. SEEN means the hook answers `ask`,
-// MISS means it stays silent. Every SEEN row must also match at least one `if` filter in
-// hooks/hooks.json, or Claude Code never spawns the hook for it in the first place.
+// MISS means it stays silent. The hook runs for every Bash and PowerShell command, so MISS rows guard ordinary work.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -11,8 +10,6 @@ import { fileURLToPath } from 'node:url';
 import { fakeDocker } from './fake-docker.mjs';
 
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '../cli/shipsafe.mjs');
-const HOOKS = JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../hooks/hooks.json'), 'utf8'));
-const FILTERS = HOOKS.hooks.PreToolUse.flatMap((e) => e.hooks.map((h) => h.if));
 const root = mkdtempSync(join(tmpdir(), 'shipsafe-probe-'));
 const fake = fakeDocker(join(root, 'fake-docker'));
 process.env.SHIPSAFE_DOCKER_BIN = fake.bin;
@@ -34,26 +31,6 @@ function hook(command, cwd, tool = 'Bash') {
   });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
-}
-
-// Claude Code's tool(<glob>) filter: the pattern is tried on each subcommand (hooks docs, 2026-12-26), so a filter that spans a pipe never matches. Quoted text stays in one subcommand. Measured on 2.1.358 (2026-12-27): `< file` is dropped before matching, and a trailing `:*` is the old prefix syntax, with the rest of the pattern taken literally.
-function subcommands(command) {
-  const parts = [''];
-  for (const [piece] of command.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|&&|\|\||[;|\n]|[^"';|&\n]+|./gs)) {
-    if (/^(?:&&|\|\||[;|\n])$/.test(piece)) parts.push('');
-    else parts[parts.length - 1] += /^["']/.test(piece) ? piece : piece.replace(/\s*<(?![<(])\s*[^\s<>]+/g, '');
-  }
-  return parts.map((p) => p.trim().replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, '')).filter(Boolean);
-}
-
-function filterMatches(command, tool = 'Bash') {
-  return FILTERS.some((f) => {
-    const glob = new RegExp(`^${tool}\\((.*)\\)$`, 's').exec(f)?.[1];
-    if (glob === undefined) return false;
-    if (glob.endsWith(':*')) return subcommands(command).some((part) => part === glob.slice(0, -2) || part.startsWith(`${glob.slice(0, -2)} `));
-    const re = new RegExp(`^${glob.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, tool === 'PowerShell' ? 'si' : 's');
-    return subcommands(command).some((part) => re.test(part));
-  });
 }
 
 // A JS project whose scripts and Makefile hide publishes, with a leaky build output.
@@ -220,7 +197,6 @@ git(noOptIn, 'commit', '-q', '-m', 'env');
 
 const SEEN = 'SEEN';
 const MISS = 'MISS';
-const NOFILTER = 'NOFILTER';
 const rows = [
   // 1. script wrappers
   [SEEN, 'npm run release', proj, /via npm run release/],
@@ -443,7 +419,7 @@ const rows = [
   [SEEN, 'bun ctq-release.ts publish', shipCfg, /listed in shipSteps/],
   [SEEN, 'scripts/go-ship.sh', shipCfg, /listed in shipSteps/],
   [SEEN, 'bash scripts/go-ship.sh --prod', shipCfg, /listed in shipSteps/],
-  [NOFILTER, 'just ship', shipCfg, /listed in shipSteps/],
+  [SEEN, 'just ship', shipCfg, /listed in shipSteps/],
   [MISS, 'just ship', empty],
   [SEEN, 'docker save app:1 | ssh prod docker load', shipCfg, /docker save -o \/tmp\/image\.tar/],
   [SEEN, 'podman save app:1 | gzip | ssh prod "gunzip | podman load"', shipCfg, /shipsafe check/],
@@ -513,6 +489,9 @@ const rows = [
   [MISS, 'grep publish README.md', proj],
   [MISS, 'git commit -m "release: npm publish later"', proj],
   [MISS, 'cat Makefile', proj],
+
+  // 20. ordinary commands, since the hook runs for every command
+  ...['git status && git diff --stat', 'x=$(date); echo $x', 'for f in *.ts; do echo "$f"; done', 'rg "npm publish" src', 'npm install', 'npx tsc --noEmit', 'gh pr create --title x --body "npm publish"', 'rsync -a a/ b/', 'docker compose up -d', 'echo "unterminated', 'find . -name "*.js" -exec wc -l {} +'].map((c) => [MISS, c, proj]),
 ];
 
 for (const [expect, command, cwd, reason] of rows) {
@@ -524,11 +503,6 @@ for (const [expect, command, cwd, reason] of rows) {
     }
     assert.equal(out?.permissionDecision, 'ask', 'the hook stayed silent');
     if (reason) assert.match(out.permissionDecisionReason, reason);
-    if (expect === NOFILTER) {
-      assert.ok(!filterMatches(command), `an if-filter now matches, so flip this row to SEEN: ${command}`);
-      return;
-    }
-    assert.ok(filterMatches(command), `no hooks.json if-filter matches: ${command}`);
   });
 }
 
@@ -554,7 +528,6 @@ for (const [expect, command, cwd, reason] of pwshRows) {
     if (expect === MISS) return assert.equal(out, null, out?.permissionDecisionReason);
     assert.equal(out?.permissionDecision, 'ask', 'the hook stayed silent');
     assert.match(out.permissionDecisionReason, reason);
-    assert.ok(filterMatches(command.replace(/`\n/g, ''), 'PowerShell'), `no hooks.json if-filter matches: ${command}`);
   });
 }
 

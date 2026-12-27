@@ -7,7 +7,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const DEFAULT_MAX_FILE_BYTES = 5 * 1024 * 1024;
 const INSTALL_SCRIPTS = ['preinstall', 'install', 'postinstall'];
 const CONFIG_FIELDS = ['maxFileBytes', 'growthFactor', 'allow'];
@@ -3585,7 +3585,6 @@ function runHook() {
     return 0;
   }
   if (input?.tool_name !== 'Bash' && input?.tool_name !== 'PowerShell') return 0;
-  if (!claimToolUse(input.tool_use_id)) return 0;
   const command = input.tool_input?.command;
   const reasons = [];
   if (typeof command !== 'string') reasons.push(`the ${input.tool_name} call carries no command text, so shipsafe cannot tell whether it publishes something.`);
@@ -3607,7 +3606,7 @@ function runHook() {
     }
     if (unread) reasons.push(unread);
   }
-  if (!reasons.length) return 0;
+  if (!reasons.length || !claimToolUse(input.tool_use_id)) return 0;
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',

@@ -2,9 +2,11 @@
 
 All notable changes to shipsafe. Versions follow `version` in `.claude-plugin/plugin.json`, which always equals `cli/package.json` and `VERSION` in `cli/shipsafe.mjs`.
 
-## [Unreleased]
+## [0.4.1] - 2026-12-27
 
-- Uploads with `rsync` and `scp` reach the hook again: their filters ended in `:*`, which Claude Code reads as the old prefix syntax, so they never matched. A script fed to a shell with `<` (`bash < publish.sh`) reaches it too.
+- The hook is one entry that runs for every Bash and PowerShell command, in place of about 80 `if` filters. A command with `$()` or a loop used to start all of them and took about 770 ms; now every command costs about 50 ms.
+- Commands the filters missed are checked: uploads with `rsync` and `scp` (never matched, in any earlier version), `bash < publish.sh`, `npm run` scripts and `make` targets with any name, and every command listed in `shipSteps`. A project-level hook for `shipSteps` is no longer needed.
+- The hook writes its marker file only when it asks.
 - The PowerShell and Monitor paths were measured on Claude Code 2.1.358 (PowerShell 7 on Linux).
 
 ## [0.4.0] - 2026-12-26

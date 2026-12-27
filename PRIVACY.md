@@ -17,7 +17,7 @@ To judge a publish or deploy, shipsafe reads, on your machine only: the Bash or 
 
 ## What it stores locally, and for how long
 
-The hook writes one empty marker file per tool call (`shipsafe-hook-<tool_use_id>`) in the OS temp directory, so that overlapping hook filters answer only once. Markers older than a day are removed on the next run. Nothing else is stored.
+When the hook asks, it writes one empty marker file (`shipsafe-hook-<tool_use_id>`) in the OS temp directory, so that a second copy of the hook does not ask twice. Markers older than a day are removed on the next run. Nothing else is stored.
 
 ## Children
 

@@ -35,18 +35,14 @@ test('every hook runs node on the CLI inside the plugin, exec form, with a timeo
   assert.deepEqual(Object.keys(h), ['hooks']);
   assert.deepEqual(Object.keys(h.hooks), ['PreToolUse']);
   assert.ok(existsSync(join(root, 'cli/shipsafe.mjs')));
-  const cmds = h.hooks.PreToolUse.flatMap((e) => {
-    assert.ok(e.hooks.every((x) => x.if.startsWith(`${e.matcher}(`)), e.matcher);
-    return e.hooks;
-  });
-  assert.deepEqual(h.hooks.PreToolUse.map((e) => e.matcher), ['Bash', 'PowerShell']);
-  const [bash, pwsh] = h.hooks.PreToolUse.map((e) => e.hooks.map((x) => x.if.replace(/^\w+/, '')));
-  assert.deepEqual(pwsh, bash, 'both shells are gated by the same filters');
+  assert.deepEqual(h.hooks.PreToolUse.map((e) => e.matcher), ['Bash|PowerShell']);
+  const cmds = h.hooks.PreToolUse[0].hooks;
+  assert.equal(cmds.length, 1, 'every extra entry is one more process per command');
+  assert.equal(cmds[0].if, undefined, 'an if filter runs anyway on $() and hides commands it does not match');
   for (const cmd of cmds) {
     assert.equal(cmd.type, 'command');
     assert.equal(cmd.command, 'node');
     assert.deepEqual(cmd.args, HOOK_ARGS);
-    assert.match(cmd.if, /^(?:Bash|PowerShell)\(.+\)$/);
     assert.equal(cmd.onFailure, 'continue', 'the hook never blocks, also when it times out in Code Mode');
     assert.ok(Number.isInteger(cmd.timeout) && cmd.timeout > 0);
   }

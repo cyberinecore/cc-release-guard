@@ -10,4 +10,4 @@ Report privately through GitHub's "Report a vulnerability" button on https://git
 
 In scope: a packed artifact carrying a source map, `sourcesContent`, a credential file or a token that `check` or `check-dir` passes; a publish command the hook should have asked about under the README's rules and did not; a crafted archive that crashes the parser, makes it read outside the archive, or hides an entry from the rules; and any finding output that prints a secret value.
 
-Out of scope, documented as limits in the README: publishes hidden inside `npm run <script>` or other scripts, Claude Code's best-effort `if` matching, a missing `node`, a hook timeout, and making JavaScript unreversable, which shipsafe does not claim.
+Out of scope, documented as limits in the README: publishes hidden deeper than one nested script or in a shell script whose name gives no hint, a missing `node`, a hook timeout, and making JavaScript unreversable, which shipsafe does not claim.
